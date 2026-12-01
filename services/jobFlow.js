@@ -179,3 +179,74 @@ export const ageMs = (ts) => {
   const ms = ts?.toDate ? ts.toDate().getTime() : Number(ts || 0);
   return ms ? Date.now() - ms : 0;
 };
+
+// ---------- payment by bank transfer to the househelp ----------
+// The client transfers to the househelp's own account, then says they paid. The job only
+// completes when the HOUSEHELP confirms the money arrived, so neither side can close it alone.
+//   in-progress --client "I have paid"--> paymentStatus 'claimed'
+//   claimed --househelp confirms--> completed        claimed --househelp "not received"--> 'disputed'
+//   disputed --client pays again/claims again--> 'claimed'
+
+export const claimPayment = async (jobId, { rating, comment, reference }) => {
+  const { job } = await run(jobId, (job) => {
+    if (job.status !== 'in-progress') throw new FlowError('state', stateMessage(job));
+    const chores = job.chores || [];
+    if (!chores.length || !chores.every((c) => c.completed)) {
+      throw new FlowError('chores', 'Mark every chore as done before paying.');
+    }
+    if (job.paymentStatus === 'claimed') throw new FlowError('claimed', 'You already told us you paid. Waiting for the househelp to confirm.');
+    return {
+      patch: {
+        paymentStatus: 'claimed',
+        paymentMethod: 'transfer',
+        paymentClaimedAt: Date.now(),
+        paymentReference: reference || '',
+        amountClaimed: Number(job.totalCost) || 0,
+        rating: Number(rating) || 0,
+        comment: comment || '',
+      },
+    };
+  });
+  notifyUser(
+    job.househelpdata?.fcmtoken,
+    'Payment sent',
+    `${job.clientName || 'The client'} says they paid ₦${Number(job.totalCost || 0).toLocaleString()}. Please confirm you received it.`,
+    jobId,
+    'hcurrentjob'
+  );
+};
+
+/** Househelp confirms the money arrived. This is what completes the job. */
+export const confirmPayment = async (jobId, househelpId, rate = 0.1) => {
+  const { job } = await run(jobId, (job) => {
+    if (job.househelpId !== househelpId) throw new FlowError('state', 'This job is not assigned to you.');
+    if (job.paymentStatus !== 'claimed') throw new FlowError('state', 'The client has not said they paid yet.');
+    const total = Number(job.amountClaimed || job.totalCost) || 0;
+    const commission = Math.round(total * rate * 100) / 100;
+    return {
+      patch: {
+        status: 'completed',
+        isjobcompleted: true,
+        paymentStatus: 'confirmed',
+        paymentConfirmedAt: Date.now(),
+        completedAt: new Date().toISOString(),
+        amountPaid: total,
+        commissionRate: rate,
+        commission, // owed to the company by the househelp (the money went straight to them)
+        househelpEarnings: Math.round((total - commission) * 100) / 100,
+        commissionStatus: 'owed',
+      },
+    };
+  });
+  notifyUser(job.clientData?.fcmtoken, 'Payment confirmed', `${job.househelpName || 'Your househelp'} confirmed your payment. Thank you!`, jobId, 'requestconfirmation');
+};
+
+/** Househelp says the money has not arrived. */
+export const disputePayment = async (jobId, househelpId, note) => {
+  const { job } = await run(jobId, (job) => {
+    if (job.househelpId !== househelpId) throw new FlowError('state', 'This job is not assigned to you.');
+    if (job.paymentStatus !== 'claimed') throw new FlowError('state', 'There is no payment waiting to be confirmed.');
+    return { patch: { paymentStatus: 'disputed', paymentDisputedAt: Date.now(), paymentDisputeNote: note || '' } };
+  });
+  notifyUser(job.clientData?.fcmtoken, 'Payment not received', 'Your househelp has not received the transfer. Please check and try again.', jobId, 'requestconfirmation');
+};

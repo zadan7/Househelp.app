@@ -3,6 +3,8 @@ import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, TextInput
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db } from '../../pages/firebase';
+import { confirmPayment, disputePayment, FlowError } from '../../services/jobFlow';
+import { COMMISSION_RATE, percentLabel, splitJobPay } from '../../services/fees';
 import { Hmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import { Card, InfoRow, Button, StatusPill } from '../../component/ui';
@@ -65,6 +67,47 @@ const HStartJob = ({ navigation, route }) => {
   const doneCount = chores.filter((c) => c.completed).length;
   const allDone = chores.length > 0 && doneCount === chores.length;
   const review = jobData?.househelpReview;
+  const payStatus = jobData?.paymentStatus || '';
+  const [payBusy, setPayBusy] = useState(false);
+  const myId = jobData?.househelpId;
+  const amountDue = Number(jobData?.amountClaimed || jobData?.totalCost || 0);
+
+  const confirmReceived = () =>
+    Alert.alert('Money received?', `Only confirm if ₦${amountDue.toLocaleString()} is in your account. This completes the job.`, [
+      { text: 'Not yet', style: 'cancel' },
+      {
+        text: 'Yes, received',
+        onPress: async () => {
+          setPayBusy(true);
+          try {
+            await confirmPayment(documentId, myId, COMMISSION_RATE);
+          } catch (e) {
+            Alert.alert('Could not confirm', e instanceof FlowError ? e.message : 'Check your connection and try again.');
+          } finally {
+            setPayBusy(false);
+          }
+        },
+      },
+    ]);
+
+  const notReceived = () =>
+    Alert.alert('Money not received?', 'The client will be told to check their transfer and try again.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Not received',
+        style: 'destructive',
+        onPress: async () => {
+          setPayBusy(true);
+          try {
+            await disputePayment(documentId, myId, '');
+          } catch (e) {
+            Alert.alert('Could not update', e instanceof FlowError ? e.message : 'Check your connection and try again.');
+          } finally {
+            setPayBusy(false);
+          }
+        },
+      },
+    ]);
 
   // The old "Process Payment" button only showed a made-up "payment processed" message and the
   // rating was never saved. The review is now saved on the job.
@@ -122,6 +165,30 @@ const HStartJob = ({ navigation, route }) => {
               </View>
             ))}
           </Card>
+
+          {payStatus === 'claimed' ? (
+            <Card title="Confirm your payment" icon="cash-outline">
+              <Text style={styles.reviewText}>
+                {jobData.clientName} says they transferred ₦{amountDue.toLocaleString()} to your account.
+              </Text>
+              <Text style={styles.muted2}>
+                Check your bank app. After the {percentLabel} platform fee you keep ₦{splitJobPay(amountDue).earnings.toLocaleString()}.
+              </Text>
+              <Button title="Yes, I received it" onPress={confirmReceived} loading={payBusy} style={{ marginTop: space.md }} />
+              <Button title="I have not received it" variant="secondary" onPress={notReceived} disabled={payBusy} style={{ marginTop: space.sm }} />
+            </Card>
+          ) : null}
+          {payStatus === 'disputed' ? (
+            <Card title="Payment not received" icon="alert-circle-outline">
+              <Text style={styles.muted2}>You told the client the money has not arrived. We have asked them to check and try again.</Text>
+            </Card>
+          ) : null}
+          {jobData.status === 'completed' ? (
+            <Card title="Job completed" icon="checkmark-done-outline">
+              <Text style={styles.reviewText}>Payment confirmed. You earned ₦{Number(jobData.househelpEarnings || 0).toLocaleString()}.</Text>
+              <Text style={styles.muted2}>The {percentLabel} platform fee (₦{Number(jobData.commission || 0).toLocaleString()}) is owed to Househelp.</Text>
+            </Card>
+          ) : null}
 
           {allDone ? (
             <Card title="Review the client" icon="star-outline">

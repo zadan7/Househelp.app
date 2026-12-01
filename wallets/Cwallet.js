@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, ActivityIndicator, Alert, KeyboardAvoidingView, Platform } from 'react-native';
-import { WebView } from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
 import firestore from '@react-native-firebase/firestore'; // FieldValue increment (native SDK, matches db in pages/firebase)
 import { db } from '../pages/firebase';
@@ -24,15 +23,6 @@ const Cwallet = ({ navigation }) => {
   const [bankCode, setBankCode] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [processing, setProcessing] = useState(false);
-
-  // Web Checkout Flow States
-  const [checkoutUrl, setCheckoutUrl] = useState(null);
-  const [showWebView, setShowWebView] = useState(false);
-  
-
-  // Sandbox Monnify Public Facing Credentials
-  const MONNIFY_API_KEY = "MK_TEST_TJDXJAS0YD";
-  const MONNIFY_CONTRACT_CODE = "5732437028";
 
   useEffect(() => {
     let unsubWallet = () => {};
@@ -88,109 +78,6 @@ const Cwallet = ({ navigation }) => {
       unsubTx();
     };
   }, []);
-
-  // --- 1. GENERATE LOCAL CLIENT-SIDE MONNIFY SDK PAYLOAD ---
-  const handleAddMoney = () => {
-    const parsedAmount = parseFloat(amount);
-    if (!parsedAmount || parsedAmount <= 0) {
-      Alert.alert("Invalid Input", "Please enter a valid amount.");
-      return;
-    }
-
-    setActiveModal(null);
-    const paymentRef = `FUND-${clientId}-${Date.now()}`;
-    const customerEmail = "client@househelp.ng"; 
-
-    // Directly building the HTML container string to serve inside the WebView wrapper
-    const checkoutHTML = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <script type="text/javascript" src="https://sdk.monnify.com/plugin/monnify.js"></script>
-          <style>
-            body { display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background-color: #f8f9fa; font-family: sans-serif; }
-            .loader { border: 4px solid #f3f3f3; border-top: 4px solid #28a745; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; }
-            @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-          </style>
-        </head>
-        <body>
-          <div class="loader"></div>
-          <script type="text/javascript">
-            window.onload = function() {
-              try {
-                MonnifySDK.initialize({
-                  amount: ${parsedAmount},
-                  currency: "NGN",
-                  reference: "${paymentRef}",
-                  customerName: "Househelp Client",
-                  customerEmail: "${customerEmail}",
-                  apiKey: "${MONNIFY_API_KEY}",
-                  contractCode: "${MONNIFY_CONTRACT_CODE}",
-                  paymentDescription: "Wallet Deposit",
-                  isTestMode: true,
-                  onComplete: function(response){
-                    window.ReactNativeWebView.postMessage(JSON.stringify({status: 'SUCCESS', data: response, exactAmount: ${parsedAmount}}));
-                  },
-                  onClose: function(data){
-                    window.ReactNativeWebView.postMessage(JSON.stringify({status: 'CANCELLED'}));
-                  }
-                });
-              } catch(e) {
-                window.ReactNativeWebView.postMessage(JSON.stringify({status: 'ERROR', message: e.message}));
-              }
-            }
-          </script>
-        </body>
-      </html>
-    `;
-
-    setCheckoutUrl(checkoutHTML);
-    setShowWebView(true);
-  };
-
-  // --- CLIENT SIDE PAYMENT VERIFICATION PROCESSOR GATEWAY ---
-  const handleWebViewMessage = async (event) => {
-    try {
-      const message = JSON.parse(event.nativeEvent.data);
-      setShowWebView(false);
-      setCheckoutUrl(null);
-
-      if (message.status === 'SUCCESS' && message.data.paymentStatus === 'PAID') {
-        const creditAmount = message.exactAmount;
-        const txRef = message.data.paymentReference;
-
-        setLoading(true);
-
-        // Atomic update of current balance fields using dots notation safely
-        await db.collection('wallets').doc(clientId).update({
-          balance: firestore.FieldValue.increment(creditAmount)
-        });
-
-        // Build system entry history receipt log trace
-        await db.collection('transactions').add({
-          userId: clientId,
-          type: 'Inflow',
-          title: 'Wallet Funded',
-          amount: creditAmount,
-          date: new Date().toISOString(),
-          reference: txRef
-        });
-
-        Alert.alert("Success", `₦${creditAmount.toLocaleString()} credited successfully.`);
-      } else if (message.status === 'CANCELLED') {
-        Alert.alert("Cancelled", "The checkout process was closed by user directive.");
-      } else {
-        Alert.alert("Payment Error", "The terminal declined or encountered an error processing transaction.");
-      }
-    } catch (err) {
-      console.error("SDK callback failure processing:", err);
-      Alert.alert("Process Failure", "An error occurred handling payment collection records.");
-    } finally {
-      setAmount('');
-      setLoading(false);
-    }
-  };
 
   // --- FEATURE 2: WITHDRAW MONEY ---
   const handleWithdrawMoney = async () => {
@@ -323,7 +210,6 @@ const Cwallet = ({ navigation }) => {
           <Text style={styles.balanceLabel}>Available balance</Text>
           <Text style={styles.balanceAmount}>{naira(balance)}</Text>
           <View style={styles.actionRow}>
-            <Button title="+ Add Money" variant="secondary" onPress={() => setActiveModal('fund')} style={styles.actionBtn} />
             <TouchableOpacity style={styles.withdrawBtn} onPress={() => setActiveModal('withdraw')} activeOpacity={0.85}>
               <Text style={styles.withdrawText}>Withdraw</Text>
             </TouchableOpacity>
@@ -388,37 +274,12 @@ const Cwallet = ({ navigation }) => {
               title="Confirm"
               loading={processing}
               onPress={() => {
-                if (activeModal === 'fund') handleAddMoney();
                 if (activeModal === 'withdraw') handleWithdrawMoney();
               }}
             />
             <Button title="Cancel" variant="secondary" onPress={closeForm} disabled={processing} />
           </View>
         </KeyboardAvoidingView>
-      </Modal>
-
-      {/* --- WEB CHECKOUT WEBVIEW WINDOW CONTAINER --- */}
-      <Modal visible={showWebView} animationType="fade" onRequestClose={() => { setShowWebView(false); setCheckoutUrl(null); }}>
-        <View style={{ flex: 1, backgroundColor: colors.white }}>
-          <View style={styles.checkoutBar}>
-            <Ionicons name="lock-closed" size={16} color={colors.primary} />
-            <Text style={styles.checkoutTitle}>Secure Monnify Checkout</Text>
-            <TouchableOpacity style={styles.closeBtn} onPress={() => { setShowWebView(false); setCheckoutUrl(null); }}>
-              <Text style={{ color: colors.danger, fontWeight: '700' }}>Close</Text>
-            </TouchableOpacity>
-          </View>
-          {checkoutUrl && (
-            <WebView 
-              originWhitelist={['*']}
-              source={{ html: checkoutUrl }} 
-              onMessage={handleWebViewMessage}
-              javaScriptEnabled={true}
-              domStorageEnabled={true}
-              startInLoadingState={true}
-              renderLoading={() => <ActivityIndicator size="large" color={colors.primary} style={{ position: 'absolute', top: '50%', left: '50%', marginLeft: -20, marginTop: -20 }} />}
-            />
-          )}
-        </View>
       </Modal>
 
       <Cmenu navigation={navigation} />

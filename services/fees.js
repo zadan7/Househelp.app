@@ -18,3 +18,14 @@ export const splitJobPay = (amount) => {
 };
 
 export const percentLabel = `${Math.round(COMMISSION_RATE * 100)}%`;
+
+/**
+ * Where clients pay the full-time request fee (bank transfer). FILL THIS IN.
+ * While accountNumber is empty the app tells the client the details are not set up and
+ * does not accept full-time requests (so nobody is asked to pay to nowhere).
+ */
+export const COMPANY_ACCOUNT = {
+  bankName: '',
+  accountNumber: '',
+  accountName: '',
+};

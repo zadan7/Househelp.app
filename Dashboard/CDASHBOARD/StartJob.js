@@ -17,10 +17,10 @@ import {
   BackHandler,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { WebView } from 'react-native-webview';
 import { db } from '../../pages/firebase';
 import { authFetch } from '../../services/authFetch';
-import { splitJobPay } from '../../services/fees';
+import { claimPayment, FlowError } from '../../services/jobFlow';
+import { getBankName } from '../../services/banks';
 import { Cmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -80,11 +80,9 @@ const CStartJob = ({ navigation, route }) => {
   const [documentId, setDocumentId] = useState(null);
   const cancelledRef = React.useRef(false);
   const [processingPayment, setProcessingPayment] = useState(false);
-  const [showWebView, setShowWebView] = useState(false);
-  const [checkoutHtml, setCheckoutHtml] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [reference, setReference] = useState('');
 
-  const monnifyApiKey = 'MK_TEST_TJDXJAS0YD';
-  const monnifyContractCode = '5732437028';
 
   useEffect(() => {
     (async () => {
@@ -155,9 +153,9 @@ const CStartJob = ({ navigation, route }) => {
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (showWebView) {
-        setShowWebView(false);
-        setProcessingPayment(false);
+      // Once the job is paid or completed there is nothing to end: just leave.
+      if (alreadyPaid || jobData?.paymentStatus === 'claimed') {
+        navigation.goBack();
         return true;
       }
 
@@ -181,7 +179,7 @@ const CStartJob = ({ navigation, route }) => {
     });
 
     return () => subscription.remove();
-  }, [navigation, showWebView, documentId, jobData]);
+  }, [navigation, documentId, jobData, alreadyPaid]);
 
   const toggleChore = (index) => {
     if (!jobData || !documentId || alreadyPaid) return;
@@ -206,139 +204,37 @@ const CStartJob = ({ navigation, route }) => {
     ]);
   };
 
-  const finalizeJobAndPayment = async (reference, totalAmount) => {
-    try {
-      await db.collection('partimeRequest').doc(documentId).update({
-        isjobcompleted: true,
-        status: 'completed',
-        rating,
-        comment,
-        completedAt: new Date().toISOString(),
-        paymentRef: reference,
-        amountPaid: totalAmount,
-        // Company fee on this job; the househelp's earnings are what is left. A backend job
-        // should settle this into the househelp's wallet once the payment is verified.
-        commissionRate: splitJobPay(totalAmount).rate,
-        commission: splitJobPay(totalAmount).commission,
-        househelpEarnings: splitJobPay(totalAmount).earnings,
-        payoutStatus: 'pending',
-      });
+  const househelpAcct = jobData?.househelpdata || {};
+  const acctNumber = String(househelpAcct.accountnumber || househelpAcct.haccountnumber || '');
+  const payStatus = jobData?.paymentStatus || '';
 
-      await db.collection('transactions').add({
-        userId: jobData.clientId || documentId,
-        type: 'Outflow',
-        title: 'Job Payment Settled',
-        amount: totalAmount,
-        date: new Date().toISOString(),
-        reference,
-        details: `Paid to ${jobData.househelpName}`,
-      });
+  useEffect(() => {
+    getBankName(househelpAcct.bankcode).then(setBankName);
+  }, [househelpAcct.bankcode]);
 
-      setProcessingPayment(false);
-      Alert.alert(
-        'Payment Successful',
-        `Your payment of ₦${Number(totalAmount).toLocaleString()} was processed securely. Thank you for your review!`,
-        [{ text: 'OK', onPress: () => navigation.navigate('cdashboard') }],
-        { cancelable: false }
-      );
-    } catch (dbError) {
-      setProcessingPayment(false);
-      Alert.alert(
-        'Payment received',
-        `Your payment went through (ref: ${reference}) but we could not update the job. Please contact support with this reference.`
-      );
-    }
-  };
-
+  // The client has transferred the money to the househelp's own account.
   const handlePayment = () => {
-    if (!jobData || !documentId || alreadyPaid) return;
-    if (jobData.status !== 'in-progress') {
-      Alert.alert('Cannot pay yet', 'This job is not in progress, so it cannot be paid.');
-      return;
-    }
-    if (total <= 0) {
-      Alert.alert('Error', 'Invalid payment value configuration detected.');
-      return;
-    }
-
-    setProcessingPayment(true);
-
-    const txRef = `JOB-${documentId}-${Date.now()}`;
-    const js = (v) => JSON.stringify(String(v)).replace(/</g, '\\u003c');
-    const customerName = jobData.clientName || 'Househelp Client';
-    const customerEmail = jobData.clientEmail || 'client@househelp.ng';
-    const paymentDesc = `Payment for job by ${jobData.househelpName || 'Provider'}`;
-
-    const htmlContent = `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <script type="text/javascript" src="https://sdk.monnify.com/plugin/monnify.js"></script>
-          <style>
-            body { display: flex; justify-content: center; align-items: center; height: 100vh; background: #f8f9fa; font-family: sans-serif; margin: 0; }
-            .loader { border: 4px solid #f3f3f3; border-radius: 50%; border-top: 4px solid #28a745; width: 40px; height: 40px; animation: spin 1s linear infinite; }
-            @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-          </style>
-        </head>
-        <body>
-          <div id="loader-container" class="loader"></div>
-          <script type="text/javascript">
-            document.addEventListener("DOMContentLoaded", function() {
-              MonnifySDK.initialize({
-                amount: ${total},
-                currency: "NGN",
-                reference: ${js(txRef)},
-                customerName: ${js(customerName)},
-                customerEmail: ${js(customerEmail)},
-                apiKey: ${js(monnifyApiKey)},
-                contractCode: ${js(monnifyContractCode)},
-                paymentDescription: ${js(paymentDesc)},
-                isTestMode: true,
-                onComplete: function(response){
-                  window.ReactNativeWebView.postMessage(JSON.stringify({status: 'SUCCESS', data: response}));
-                },
-                onClose: function(data){
-                  window.ReactNativeWebView.postMessage(JSON.stringify({status: 'CANCELLED', data: data}));
-                }
-              });
-            });
-          </script>
-        </body>
-      </html>
-    `;
-
-    setCheckoutHtml(htmlContent);
-    setShowWebView(true);
-  };
-
-  const onWebViewMessage = (event) => {
-    try {
-      const response = JSON.parse(event.nativeEvent.data);
-      setShowWebView(false);
-
-      const paid = response.status === 'SUCCESS' && response.data?.transactionStatus === 'PAID';
-      if (!paid) {
-        setProcessingPayment(false);
-        // Closing the checkout without paying is not an error worth shouting about.
-        if (response.status !== 'CANCELLED') {
-          Alert.alert('Payment Declined', 'The transaction was not authorized or cleared successfully.');
-        }
-        return;
-      }
-
-      const paidAmount = Number(response.data.amountPayable);
-      // Sanity check: the amount charged must cover the job total.
-      if (!isNaN(paidAmount) && paidAmount < total) {
-        setProcessingPayment(false);
-        Alert.alert('Amount mismatch', 'The amount paid is less than the job total. Please contact support.');
-        return;
-      }
-      finalizeJobAndPayment(response.data.paymentReference, paidAmount || total);
-    } catch (err) {
-      setProcessingPayment(false);
-      setShowWebView(false);
-    }
+    if (!jobData || !documentId || alreadyPaid || processingPayment) return;
+    Alert.alert(
+      'Have you sent the money?',
+      `Only continue after you transferred ₦${total.toLocaleString()} to ${jobData.househelpName || 'the househelp'}. They will be asked to confirm it arrived.`,
+      [
+        { text: 'Not yet', style: 'cancel' },
+        {
+          text: 'Yes, I have paid',
+          onPress: async () => {
+            setProcessingPayment(true);
+            try {
+              await claimPayment(documentId, { rating, comment: comment.trim(), reference: reference.trim() });
+            } catch (e) {
+              Alert.alert('Cannot continue', e instanceof FlowError ? e.message : 'Check your connection and try again.');
+            } finally {
+              setProcessingPayment(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   if (loading || !jobData) {
@@ -438,26 +334,57 @@ const CStartJob = ({ navigation, route }) => {
                   inputStyle={styles.commentBox}
                 />
 
-                <TouchableOpacity
-                  style={[styles.payBtn, !paymentEnabled && styles.payBtnOff]}
-                  onPress={handlePayment}
-                  disabled={!paymentEnabled || processingPayment}
-                  activeOpacity={0.85}
-                >
-                  {processingPayment ? (
-                    <ActivityIndicator color={colors.white} />
-                  ) : (
-                    <>
-                      <Ionicons name="lock-closed" size={18} color={paymentEnabled ? colors.white : colors.muted} />
-                      <Text style={[styles.payText, !paymentEnabled && { color: colors.muted }]}>
-                        Pay ₦{total.toLocaleString()}
+                {payStatus === 'claimed' ? (
+                  <View style={styles.receipt}>
+                    <Ionicons name="time-outline" size={26} color={colors.primaryDark} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.receiptTitle}>Waiting for {jobData.househelpName || 'the househelp'} to confirm</Text>
+                      <Text style={styles.muted}>They will confirm once the ₦{total.toLocaleString()} reaches their account.</Text>
+                    </View>
+                  </View>
+                ) : (
+                  <>
+                    {payStatus === 'disputed' ? (
+                      <Text style={[styles.hint, { color: colors.danger, fontWeight: '700' }]}>
+                        {jobData.househelpName || 'The househelp'} says the money has not arrived. Please check your transfer and try again.
                       </Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-                {!paymentEnabled ? (
-                  <Text style={styles.hint}>Add a star rating and a comment to continue.</Text>
-                ) : null}
+                    ) : null}
+                    <View style={styles.acctBox}>
+                      <Text style={styles.rateTitle}>Pay {jobData.househelpName?.split(' ')[0] || 'your househelp'} directly</Text>
+                      {acctNumber ? (
+                        <>
+                          <Text style={styles.muted}>Transfer exactly</Text>
+                          <Text style={styles.acctAmount}>₦{total.toLocaleString()}</Text>
+                          <Text style={styles.acctLine}>{bankName || 'Bank code ' + (househelpAcct.bankcode || '')}</Text>
+                          <Text style={styles.acctNumber} selectable>{acctNumber}</Text>
+                          <Text style={styles.muted}>Press and hold the number to copy it</Text>
+                          <Text style={styles.acctLine}>{jobData.househelpName}</Text>
+                        </>
+                      ) : (
+                        <Text style={styles.hint}>This househelp has no account details saved. Please ask them for their account number.</Text>
+                      )}
+                    </View>
+                    <Field placeholder="Transfer reference or note (optional)" value={reference} onChangeText={setReference} />
+                    <TouchableOpacity
+                      style={[styles.payBtn, (!paymentEnabled || !acctNumber) && styles.payBtnOff]}
+                      onPress={handlePayment}
+                      disabled={!paymentEnabled || !acctNumber || processingPayment}
+                      activeOpacity={0.85}
+                    >
+                      {processingPayment ? (
+                        <ActivityIndicator color={colors.white} />
+                      ) : (
+                        <>
+                          <Ionicons name="checkmark-circle" size={18} color={paymentEnabled ? colors.white : colors.muted} />
+                          <Text style={[styles.payText, !paymentEnabled && { color: colors.muted }]}>I have paid ₦{total.toLocaleString()}</Text>
+                        </>
+                      )}
+                    </TouchableOpacity>
+                    {!paymentEnabled ? (
+                      <Text style={styles.hint}>Add a star rating and a comment to continue.</Text>
+                    ) : null}
+                  </>
+                )}
               </View>
             ) : null}
 
@@ -466,40 +393,13 @@ const CStartJob = ({ navigation, route }) => {
               <View style={styles.receipt}>
                 <Ionicons name="receipt-outline" size={26} color={colors.primaryDark} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.receiptTitle}>Paid ₦{Number(jobData.amountPaid || total).toLocaleString()}</Text>
+                  <Text style={styles.receiptTitle}>Paid ₦{Number(jobData.amountPaid || total).toLocaleString()} · confirmed</Text>
                   {jobData.paymentRef ? <Text style={styles.muted} numberOfLines={1}>Ref: {jobData.paymentRef}</Text> : null}
                   {jobData.rating ? <Text style={styles.muted}>Your rating: {jobData.rating} / 5</Text> : null}
                 </View>
               </View>
             ) : null}
           </ScrollView>
-
-          {/* Checkout */}
-          <Modal visible={showWebView} animationType="slide" transparent={false}>
-            <View style={{ flex: 1, paddingTop: Platform.OS === 'ios' ? 50 : 0, backgroundColor: colors.white }}>
-              <View style={styles.webviewHeader}>
-                <TouchableOpacity
-                  style={styles.closeBtn}
-                  onPress={() => {
-                    setShowWebView(false);
-                    setProcessingPayment(false);
-                  }}
-                >
-                  <Ionicons name="close" size={20} color={colors.danger} />
-                  <Text style={styles.closeText}>Close Checkout</Text>
-                </TouchableOpacity>
-                <Text style={styles.webviewTitle}>Secure Monnify Payment</Text>
-              </View>
-              <WebView
-                source={{ html: checkoutHtml }}
-                onMessage={onWebViewMessage}
-                javaScriptEnabled
-                domStorageEnabled
-                startInLoadingState
-                renderLoading={() => <ActivityIndicator size="large" color={colors.primary} style={StyleSheet.absoluteFill} />}
-              />
-            </View>
-          </Modal>
 
           <Cmenu navigation={navigation} />
         </View>
@@ -509,6 +409,10 @@ const CStartJob = ({ navigation, route }) => {
 };
 
 const styles = StyleSheet.create({
+  acctBox: { backgroundColor: colors.primarySoft, borderRadius: 16, padding: 16, alignItems: 'center', gap: 4, marginTop: 12, marginBottom: 12 },
+  acctAmount: { fontSize: 28, fontWeight: '900', color: colors.primaryDark },
+  acctNumber: { fontSize: 24, fontWeight: '900', letterSpacing: 1.5, color: colors.text, marginVertical: 4 },
+  acctLine: { fontSize: 15, fontWeight: '700', color: colors.text },
   container: { flex: 1, backgroundColor: colors.bg },
   content: { padding: space.lg, paddingBottom: 120 },
   muted: { color: colors.muted, fontSize: 14, lineHeight: 20 },

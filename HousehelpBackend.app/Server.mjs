@@ -57,11 +57,6 @@ if (!admin.apps.length) {
   });
 }
 
-// Keep secrets in Vercel Environment Variables, never in the code
-const MONNIFY_BASE_URL = 'https://sandbox.monnify.com';
-const MONNIFY_API_KEY = process.env.MONNIFY_API_KEY;
-const MONNIFY_SECRET_KEY = process.env.MONNIFY_SECRET_KEY;
-const MONNIFY_CONTRACT_CODE = process.env.MONNIFY_CONTRACT_CODE;
 
 // --- NOTIFICATION UTILITIES ---
 const fcmTokens = {};

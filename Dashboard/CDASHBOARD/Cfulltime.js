@@ -9,20 +9,19 @@ import { Card, Field, Select, Button } from '../../component/ui';
 import { colors, space, radius, type, shadow } from '../../component/theme';
 import { Timestamp } from 'firebase/firestore';
 import { CommonActions } from '@react-navigation/native';
-import { MonnifyCheckout } from '../../component/MonnifyCheckout';
-import { FULLTIME_REQUEST_FEE } from '../../services/fees';
+import { FULLTIME_REQUEST_FEE, COMPANY_ACCOUNT } from '../../services/fees';
 
 
 const naira = (n) => `₦${Number(n || 0).toLocaleString()}`;
 
-// Every full-time request (live-in or live-out) needs the request fee paid first.
-// If the request fails to save after paying, the paid receipt is kept so the client is
-// never charged twice for the same request.
+// Every full-time request (live-in or live-out) needs the request fee paid first, by bank
+// transfer to the company account. The receipt is kept so a failed save never asks for it twice.
+// The company confirms the transfer on its side (status 'claimed' until then).
 const useRequestFee = (client) => {
   const [open, setOpen] = useState(false);
   const [paid, setPaid] = useState(null);
+  const [reference, setReference] = useState('');
   const resolver = useRef(null);
-  const refId = useRef('');
   const finish = (value) => {
     setOpen(false);
     resolver.current?.(value);
@@ -33,27 +32,47 @@ const useRequestFee = (client) => {
       ? Promise.resolve(paid)
       : new Promise((resolve) => {
           resolver.current = resolve;
-          refId.current = `FTFEE-${client?.id || 'client'}-${Date.now()}`;
           setOpen(true);
         });
+  const ready = !!COMPANY_ACCOUNT.accountNumber;
   const checkout = (
-    <MonnifyCheckout
-      visible={open}
-      amount={FULLTIME_REQUEST_FEE}
-      reference={refId.current}
-      customerName={[client?.firstname, client?.lastname].filter(Boolean).join(' ')}
-      customerEmail={client?.email}
-      description="Full-time househelp request fee"
-      onPaid={(reference, amount) => {
-        const receipt = { reference, amount, paidAt: Date.now() };
-        setPaid(receipt);
-        finish(receipt);
-      }}
-      onClose={(why) => {
-        if (why === 'failed') Alert.alert('Payment not completed', 'The request fee was not paid. Please try again.');
-        finish(null);
-      }}
-    />
+    <Modal animationType="slide" transparent visible={open} onRequestClose={() => finish(null)}>
+      <View style={styles.modalContainer}>
+        <View style={styles.modalContent}>
+          <Text style={type.h2}>Request fee: {naira(FULLTIME_REQUEST_FEE)}</Text>
+          {ready ? (
+            <>
+              <Text style={styles.modalText}>Transfer the fee to this account, then tap "I have paid".</Text>
+              <Text style={[type.h2, { textAlign: 'center' }]}>{COMPANY_ACCOUNT.bankName}</Text>
+              <Text style={{ fontSize: 26, fontWeight: '900', letterSpacing: 1.5 }} selectable>{COMPANY_ACCOUNT.accountNumber}</Text>
+              <Text style={styles.modalText}>{COMPANY_ACCOUNT.accountName}</Text>
+              <Field placeholder="Transfer reference (optional)" value={reference} onChangeText={setReference} />
+              <Button
+                title="I have paid"
+                style={{ alignSelf: 'stretch' }}
+                onPress={() => {
+                  const receipt = {
+                    method: 'transfer',
+                    status: 'claimed',
+                    amount: FULLTIME_REQUEST_FEE,
+                    reference: reference.trim(),
+                    paidAt: Date.now(),
+                    clientId: client?.id || null,
+                  };
+                  setPaid(receipt);
+                  finish(receipt);
+                }}
+              />
+            </>
+          ) : (
+            <Text style={styles.modalText}>
+              Fee payment details are not set up yet, so full-time requests cannot be sent right now. Please try again later or contact support.
+            </Text>
+          )}
+          <Button title={ready ? 'Cancel' : 'Close'} variant="secondary" style={{ alignSelf: 'stretch' }} onPress={() => finish(null)} />
+        </View>
+      </View>
+    </Modal>
   );
   return { ensurePaid, checkout };
 };
@@ -172,8 +191,8 @@ const CFulltimelivein = ({ navigation }) => {
           />
         </Card>
 
-        <Text style={styles.subtitle}>A one-time request fee of {naira(FULLTIME_REQUEST_FEE)} is paid before your request is sent.</Text>
-        <Button title={`Pay ${naira(FULLTIME_REQUEST_FEE)} & submit`} onPress={handleSubmit} loading={submitting} />
+        <Text style={styles.subtitle}>A one-time request fee of {naira(FULLTIME_REQUEST_FEE)} is paid by bank transfer before your request is sent.</Text>
+        <Button title={`Pay ${naira(FULLTIME_REQUEST_FEE)} fee & submit`} onPress={handleSubmit} loading={submitting} />
       </Page>
 
       <Modal animationType="fade" transparent visible={modalVisible} onRequestClose={() => setModalVisible(false)}>
@@ -306,8 +325,8 @@ const CFulltimeliveout = ({ navigation }) => {
         />
       </Card>
 
-      <Text style={styles.subtitle}>A one-time request fee of {naira(FULLTIME_REQUEST_FEE)} is paid before your request is sent.</Text>
-        <Button title={`Pay ${naira(FULLTIME_REQUEST_FEE)} & submit`} onPress={handleSubmit} loading={submitting} />
+      <Text style={styles.subtitle}>A one-time request fee of {naira(FULLTIME_REQUEST_FEE)} is paid by bank transfer before your request is sent.</Text>
+        <Button title={`Pay ${naira(FULLTIME_REQUEST_FEE)} fee & submit`} onPress={handleSubmit} loading={submitting} />
     </Page>
     {checkout}
     </>

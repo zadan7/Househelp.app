@@ -66,8 +66,6 @@
     ],
     "extra": {
       "googleWebClientId": "",
-      "monnifyApiKey": "MK_TEST_TJDXJAS0YD",
-      "monnifyContractCode": "5732437028",
       "eas": {
         "projectId": "c70029a4-00df-4498-8268-457bce765bf4"
       }
