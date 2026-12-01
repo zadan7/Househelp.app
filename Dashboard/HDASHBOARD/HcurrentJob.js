@@ -3,6 +3,7 @@ import { View, Text, ScrollView, StyleSheet, ActivityIndicator, Image, Touchable
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db } from '../../pages/firebase';
+import { splitJobPay, percentLabel } from '../../services/fees';
 import { markArrived, restartJob, FlowError } from '../../services/jobFlow';
 import { Hmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
@@ -196,7 +197,8 @@ const HcurrentJob = ({ route, navigation }) => {
                   <InfoRow label="Address" value={job.address} />
                   <InfoRow label="Apartment" value={job.apartmentType} />
                   <InfoRow label="Start date" value={job.startDate} />
-                  <InfoRow label="Pay" value={naira(job.totalCost)} />
+                  <InfoRow label="Job price" value={naira(job.totalCost)} />
+                  <InfoRow label={`You earn (after ${percentLabel} fee)`} value={naira(splitJobPay(job.totalCost).earnings)} />
                   <InfoRow label="Job ID" value={job.id} last />
                 </Card>
 

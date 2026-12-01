@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,6 +9,54 @@ import { Card, Field, Select, Button } from '../../component/ui';
 import { colors, space, radius, type, shadow } from '../../component/theme';
 import { Timestamp } from 'firebase/firestore';
 import { CommonActions } from '@react-navigation/native';
+import { MonnifyCheckout } from '../../component/MonnifyCheckout';
+import { FULLTIME_REQUEST_FEE } from '../../services/fees';
+
+
+const naira = (n) => `₦${Number(n || 0).toLocaleString()}`;
+
+// Every full-time request (live-in or live-out) needs the request fee paid first.
+// If the request fails to save after paying, the paid receipt is kept so the client is
+// never charged twice for the same request.
+const useRequestFee = (client) => {
+  const [open, setOpen] = useState(false);
+  const [paid, setPaid] = useState(null);
+  const resolver = useRef(null);
+  const refId = useRef('');
+  const finish = (value) => {
+    setOpen(false);
+    resolver.current?.(value);
+    resolver.current = null;
+  };
+  const ensurePaid = () =>
+    paid
+      ? Promise.resolve(paid)
+      : new Promise((resolve) => {
+          resolver.current = resolve;
+          refId.current = `FTFEE-${client?.id || 'client'}-${Date.now()}`;
+          setOpen(true);
+        });
+  const checkout = (
+    <MonnifyCheckout
+      visible={open}
+      amount={FULLTIME_REQUEST_FEE}
+      reference={refId.current}
+      customerName={[client?.firstname, client?.lastname].filter(Boolean).join(' ')}
+      customerEmail={client?.email}
+      description="Full-time househelp request fee"
+      onPaid={(reference, amount) => {
+        const receipt = { reference, amount, paidAt: Date.now() };
+        setPaid(receipt);
+        finish(receipt);
+      }}
+      onClose={(why) => {
+        if (why === 'failed') Alert.alert('Payment not completed', 'The request fee was not paid. Please try again.');
+        finish(null);
+      }}
+    />
+  );
+  return { ensurePaid, checkout };
+};
 
 const SALARIES = ['N50,000', 'N60,000', 'N70,000', 'N80,000', 'N90,000', 'N100,000', 'N120,000', 'N150,000', 'N200,000', 'N250,000', 'N300,000'];
 
@@ -33,6 +81,7 @@ const loadClient = async (setClient) => {
 
 const CFulltimelivein = ({ navigation }) => {
   const [client, setClient] = useState(null);
+  const { ensurePaid, checkout } = useRequestFee(client);
   const [description, setDescription] = useState('');
   const [chores, setChores] = useState('');
   const [salaryRange, setSalaryRange] = useState('N50,000');
@@ -50,6 +99,9 @@ const CFulltimelivein = ({ navigation }) => {
       return Alert.alert('Incomplete Form', 'Please fill in all required fields.');
     }
 
+    const fee = await ensurePaid();
+    if (!fee) return; // closed the checkout: nothing was charged or saved
+
     setSubmitting(true);
     try {
       const fulltimeRequestdata = await db.collection('fulltimeRequest').add({
@@ -61,6 +113,7 @@ const CFulltimelivein = ({ navigation }) => {
         kidsnum: numberOfKids,
         chores: chores.split(',').map((c) => c.trim()),
         status: 'pending',
+        requestFee: fee,
         createdAt: Timestamp.now(),
       });
 
@@ -119,7 +172,8 @@ const CFulltimelivein = ({ navigation }) => {
           />
         </Card>
 
-        <Button title="Submit request" onPress={handleSubmit} loading={submitting} />
+        <Text style={styles.subtitle}>A one-time request fee of {naira(FULLTIME_REQUEST_FEE)} is paid before your request is sent.</Text>
+        <Button title={`Pay ${naira(FULLTIME_REQUEST_FEE)} & submit`} onPress={handleSubmit} loading={submitting} />
       </Page>
 
       <Modal animationType="fade" transparent visible={modalVisible} onRequestClose={() => setModalVisible(false)}>
@@ -148,12 +202,14 @@ const CFulltimelivein = ({ navigation }) => {
           </View>
         </View>
       </Modal>
+      {checkout}
     </>
   );
 };
 
 const CFulltimeliveout = ({ navigation }) => {
   const [client, setClient] = useState(null);
+  const { ensurePaid, checkout } = useRequestFee(client);
   const [description, setDescription] = useState('');
   const [chores, setChores] = useState('');
   const [salaryRange, setSalaryRange] = useState('N50,000');
@@ -171,6 +227,9 @@ const CFulltimeliveout = ({ navigation }) => {
       return Alert.alert('Incomplete Form', 'Please fill in all required fields.');
     }
 
+    const fee = await ensurePaid();
+    if (!fee) return; // closed the checkout: nothing was charged or saved
+
     setSubmitting(true);
     try {
       const fulltimeRequestdata = await db.collection('fulltimeRequest').add({
@@ -183,6 +242,7 @@ const CFulltimeliveout = ({ navigation }) => {
         resumptionTime: resumptionTime,
         closingTime: closingTime,
         status: 'pending',
+        requestFee: fee,
         // Fixed: db.constructor.Timestamp is undefined and threw on every live-out submit.
         createdAt: Timestamp.now(),
       });
@@ -203,6 +263,7 @@ const CFulltimeliveout = ({ navigation }) => {
   };
 
   return (
+    <>
     <Page navigation={navigation} title="Full-time live-out" subtitle="Tell us about the househelp who will work set hours and go home.">
       <Card title="The job" icon="document-text-outline">
         <Field
@@ -245,8 +306,11 @@ const CFulltimeliveout = ({ navigation }) => {
         />
       </Card>
 
-      <Button title="Submit request" onPress={handleSubmit} loading={submitting} />
+      <Text style={styles.subtitle}>A one-time request fee of {naira(FULLTIME_REQUEST_FEE)} is paid before your request is sent.</Text>
+        <Button title={`Pay ${naira(FULLTIME_REQUEST_FEE)} & submit`} onPress={handleSubmit} loading={submitting} />
     </Page>
+    {checkout}
+    </>
   );
 };
 

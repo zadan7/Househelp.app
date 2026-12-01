@@ -20,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import { db } from '../../pages/firebase';
 import { authFetch } from '../../services/authFetch';
+import { splitJobPay } from '../../services/fees';
 import { Cmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -215,6 +216,12 @@ const CStartJob = ({ navigation, route }) => {
         completedAt: new Date().toISOString(),
         paymentRef: reference,
         amountPaid: totalAmount,
+        // Company fee on this job; the househelp's earnings are what is left. A backend job
+        // should settle this into the househelp's wallet once the payment is verified.
+        commissionRate: splitJobPay(totalAmount).rate,
+        commission: splitJobPay(totalAmount).commission,
+        househelpEarnings: splitJobPay(totalAmount).earnings,
+        payoutStatus: 'pending',
       });
 
       await db.collection('transactions').add({

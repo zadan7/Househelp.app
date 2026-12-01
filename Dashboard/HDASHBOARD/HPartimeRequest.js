@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, Vibration, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { db } from '../../pages/firebase';
+import { splitJobPay, percentLabel } from '../../services/fees';
 import { acceptJob, FlowError } from '../../services/jobFlow';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Hmenu } from '../../component/Menu';
@@ -152,7 +153,8 @@ const HPartimeRequest = ({ navigation }) => {
                   <Text style={styles.sub}>{fmtDate(job.createdAt)}</Text>
                 </View>
                 <View style={styles.pricePill}>
-                  <Text style={styles.priceText}>{naira(job.totalCost)}</Text>
+                  <Text style={styles.priceText}>{naira(splitJobPay(job.totalCost).earnings)}</Text>
+                  <Text style={{ color: colors.muted, fontSize: 11 }}>You earn after {percentLabel} fee (job {naira(job.totalCost)})</Text>
                 </View>
               </View>
 
