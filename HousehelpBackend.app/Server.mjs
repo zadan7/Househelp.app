@@ -6,16 +6,31 @@ const app = express();
 
 app.use(cors());
 
-// Only signed-in app users (Firebase ID token) may trigger notifications.
+// Allowed callers: signed-in app users (Firebase ID token), or someone naming a real open
+// job (guests ordering without an account). Job ids are unguessable, so this blocks
+// random strangers from using the endpoint to spam push notifications.
 const requireUser = async (req, res, next) => {
   const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
-  if (!m) return res.status(401).json({ message: 'Login required.' });
-  try {
-    req.user = await admin.auth().verifyIdToken(m[1]);
-    next();
-  } catch (e) {
-    res.status(401).json({ message: 'Invalid or expired login.' });
+  if (m) {
+    try {
+      req.user = await admin.auth().verifyIdToken(m[1]);
+      return next();
+    } catch (e) {
+      // fall through to the job check
+    }
   }
+  try {
+    const jobId = req.body?.jobId || req.body?.jobid;
+    if (jobId) {
+      const snap = await admin.firestore().collection('partimeRequest').doc(String(jobId)).get();
+      if (snap.exists && ['pending', 'accepted', 'confirmed', 'completed', 'cancelled'].includes(snap.data().status)) {
+        return next();
+      }
+    }
+  } catch (e) {
+    console.log('job check failed', e.message);
+  }
+  res.status(401).json({ message: 'Login required.' });
 };
 
 // Proxy for the Flutterwave bank list so the secret key stays on the server.

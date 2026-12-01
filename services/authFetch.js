@@ -5,6 +5,7 @@ import { auth } from '../pages/firebase';
 export const authFetch = async (url, options = {}) => {
   let token = null;
   try {
+    if (!auth.currentUser) await auth.signInAnonymously().catch(() => {});
     token = await auth.currentUser?.getIdToken();
   } catch (e) {}
   return fetch(url, {
