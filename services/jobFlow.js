@@ -43,6 +43,11 @@ const run = (jobId, fn) =>
     return { job, result };
   });
 
+// Permanent, append-only record of every payment step (shown on the admin page).
+const logEntry = (job, event, by, extra = {}) => ({
+  paymentLog: [...(job.paymentLog || []), { event, by, at: Date.now(), ...extra }],
+});
+
 const stateMessage = (job) => {
   switch (job.status) {
     case 'cancelled': return 'The client cancelled this request.';
@@ -204,6 +209,7 @@ export const claimPayment = async (jobId, { rating, comment, reference }) => {
         amountClaimed: Number(job.totalCost) || 0,
         rating: Number(rating) || 0,
         comment: comment || '',
+        ...logEntry(job, 'client_paid', 'client', { amount: Number(job.totalCost) || 0, reference: reference || '' }),
       },
     };
   });
@@ -235,6 +241,11 @@ export const confirmPayment = async (jobId, househelpId, rate = 0.1) => {
         commission, // owed to the company by the househelp (the money went straight to them)
         househelpEarnings: Math.round((total - commission) * 100) / 100,
         commissionStatus: 'owed',
+        paymentLog: [
+          ...(job.paymentLog || []),
+          { event: 'househelp_confirmed', by: 'househelp', at: Date.now(), amount: total },
+          { event: 'commission_due', by: 'system', at: Date.now(), amount: commission },
+        ],
       },
     };
   });
@@ -246,7 +257,7 @@ export const disputePayment = async (jobId, househelpId, note) => {
   const { job } = await run(jobId, (job) => {
     if (job.househelpId !== househelpId) throw new FlowError('state', 'This job is not assigned to you.');
     if (job.paymentStatus !== 'claimed') throw new FlowError('state', 'There is no payment waiting to be confirmed.');
-    return { patch: { paymentStatus: 'disputed', paymentDisputedAt: Date.now(), paymentDisputeNote: note || '' } };
+    return { patch: { paymentStatus: 'disputed', paymentDisputedAt: Date.now(), paymentDisputeNote: note || '', ...logEntry(job, 'househelp_denied', 'househelp', { amount: Number(job.amountClaimed || job.totalCost) || 0, note: note || '' }) } };
   });
   notifyUser(job.clientData?.fcmtoken, 'Payment not received', 'Your househelp has not received the transfer. Please check and try again.', jobId, 'requestconfirmation');
 };
@@ -267,6 +278,7 @@ export const claimCommission = (jobId, househelpId, reference) =>
         commissionClaimedAt: Date.now(),
         commissionReference: reference || '',
         commissionRejectNote: firestore.FieldValue.delete(),
+        ...logEntry(job, 'commission_paid', 'househelp', { amount: Number(job.commission) || 0, reference: reference || '' }),
       },
     };
   });
@@ -276,8 +288,8 @@ export const setCommissionDecision = async (jobId, confirmed, note) => {
     if (job.commissionStatus !== 'claimed') throw new FlowError('state', 'This payment is not waiting for a decision.');
     return {
       patch: confirmed
-        ? { commissionStatus: 'confirmed', commissionConfirmedAt: Date.now() }
-        : { commissionStatus: 'owed', commissionRejectNote: note || 'Not received', commissionRejectedAt: Date.now() },
+        ? { commissionStatus: 'confirmed', commissionConfirmedAt: Date.now(), ...logEntry(job, 'admin_confirmed', 'admin', { amount: Number(job.commission) || 0 }) }
+        : { commissionStatus: 'owed', commissionRejectNote: note || 'Not received', commissionRejectedAt: Date.now(), ...logEntry(job, 'admin_denied', 'admin', { amount: Number(job.commission) || 0, note: note || 'Not received' }) },
     };
   });
   notifyUser(

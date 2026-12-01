@@ -13,6 +13,102 @@ const naira = (n) => `₦${Number(n || 0).toLocaleString()}`;
 const when = (ms) => (ms ? new Date(Number(ms)).toLocaleString() : '—');
 const sum = (list, f) => list.reduce((s, x) => s + (Number(f(x)) || 0), 0);
 
+
+const EVENT_TEXT = {
+  client_paid: (e) => `Client said they paid ${naira(e.amount)}${e.reference ? ` (ref ${e.reference})` : ''}`,
+  househelp_confirmed: (e) => `Househelp CONFIRMED receiving ${naira(e.amount)}`,
+  househelp_denied: (e) => `Househelp DENIED receiving ${naira(e.amount)}${e.note ? `: ${e.note}` : ''}`,
+  commission_due: (e) => `Platform fee of ${naira(e.amount)} became due`,
+  commission_paid: (e) => `Househelp said they paid the ${naira(e.amount)} fee${e.reference ? ` (ref ${e.reference})` : ''}`,
+  admin_confirmed: (e) => `You confirmed the ${naira(e.amount)} fee`,
+  admin_denied: (e) => `You marked the fee as not received${e.note ? `: ${e.note}` : ''}`,
+};
+const EVENT_TONE = { househelp_denied: 'bad', admin_denied: 'bad', househelp_confirmed: 'good', admin_confirmed: 'good' };
+
+// The four stages of one payment, from the job's current state.
+const stages = (j) => {
+  const pay = j.paymentStatus || '';
+  const fee = j.commissionStatus || '';
+  const s1 = pay ? { state: 'done', text: `Client paid ${naira(j.amountClaimed || j.totalCost)}`, at: j.paymentClaimedAt } : { state: 'pending', text: 'Client to pay' };
+  let s2;
+  if (pay === 'confirmed') s2 = { state: 'done', text: 'Househelp confirmed receipt', at: j.paymentConfirmedAt };
+  else if (pay === 'disputed') s2 = { state: 'bad', text: 'Househelp denied receipt', at: j.paymentDisputedAt };
+  else if (pay === 'claimed') s2 = { state: 'current', text: 'Waiting for househelp to confirm' };
+  else s2 = { state: 'pending', text: 'Househelp to confirm' };
+  let s3;
+  if (pay !== 'confirmed') s3 = { state: 'pending', text: 'Platform fee (after confirmation)' };
+  else if (fee === 'claimed' || fee === 'confirmed') s3 = { state: 'done', text: `Househelp paid ${naira(j.commission)} fee`, at: j.commissionClaimedAt };
+  else s3 = { state: 'current', text: `Househelp to pay ${naira(j.commission)} fee` };
+  let s4;
+  if (fee === 'confirmed') s4 = { state: 'done', text: 'You confirmed the fee', at: j.commissionConfirmedAt };
+  else if (fee === 'claimed') s4 = { state: 'current', text: 'Waiting for YOU to confirm' };
+  else s4 = { state: 'pending', text: 'Your confirmation' };
+  return [s1, s2, s3, s4];
+};
+
+const overall = (j) => {
+  if (j.paymentStatus === 'disputed') return { text: 'Denied by househelp', tone: 'bad' };
+  if (j.commissionStatus === 'confirmed') return { text: 'Complete', tone: 'good' };
+  if (j.commissionStatus === 'claimed') return { text: 'Awaiting you', tone: 'warn' };
+  if (j.paymentStatus === 'confirmed') return { text: 'Fee outstanding', tone: 'warn' };
+  return { text: 'In progress', tone: 'info' };
+};
+
+const TONE = { good: '#0a7a22', bad: '#B42318', warn: '#B7791F', info: '#1d5fbf', pending: '#98A2B3', done: '#0a7a22', current: '#B7791F' };
+
+const PaymentCard = ({ j }) => {
+  const [open, setOpen] = useState(false);
+  const o = overall(j);
+  const log = (j.paymentLog || []).slice().sort((a, b) => a.at - b.at);
+  return (
+    <Card>
+      <View style={styles.rowTop}>
+        <View style={{ flex: 1 }}>
+          <Text style={type.h2} numberOfLines={1}>{j.clientName || 'Client'} → {j.househelpName || 'Househelp'}</Text>
+          <Text style={styles.hint}>{naira(j.amountClaimed || j.totalCost)} · job {String(j.id).slice(0, 8)}</Text>
+        </View>
+        <View style={[styles.pill, { backgroundColor: TONE[o.tone] }]}>
+          <Text style={styles.pillText}>{o.text}</Text>
+        </View>
+      </View>
+
+      {stages(j).map((st, i, arr) => (
+        <View key={i} style={styles.stageRow}>
+          <View style={styles.rail}>
+            <View style={[styles.dot, { backgroundColor: TONE[st.state] || TONE.pending }]}>
+              {st.state === 'done' ? <Ionicons name="checkmark" size={11} color="#fff" /> : null}
+              {st.state === 'bad' ? <Ionicons name="close" size={11} color="#fff" /> : null}
+            </View>
+            {i < arr.length - 1 ? <View style={[styles.line, { backgroundColor: st.state === 'done' ? TONE.done : '#E4E7EC' }]} /> : null}
+          </View>
+          <View style={{ flex: 1, paddingBottom: 12 }}>
+            <Text style={[styles.stageText, st.state === 'pending' && { color: colors.muted }]}>{st.text}</Text>
+            {st.at ? <Text style={styles.hint}>{when(st.at)}</Text> : null}
+          </View>
+        </View>
+      ))}
+
+      {log.length ? (
+        <>
+          <TouchableOpacity onPress={() => setOpen(!open)} style={{ paddingVertical: 4 }}>
+            <Text style={styles.link}>{open ? 'Hide full log' : `Show full log (${log.length})`}</Text>
+          </TouchableOpacity>
+          {open
+            ? log.map((e, i) => (
+                <View key={i} style={styles.logRow}>
+                  <Text style={styles.hint}>{when(e.at)}</Text>
+                  <Text style={[styles.logText, EVENT_TONE[e.event] === 'bad' && { color: TONE.bad }, EVENT_TONE[e.event] === 'good' && { color: TONE.good }]}>
+                    {(EVENT_TEXT[e.event] || (() => e.event))(e)}
+                  </Text>
+                </View>
+              ))
+            : null}
+        </>
+      ) : null}
+    </Card>
+  );
+};
+
 // Live list for one query; each page re-renders as money is confirmed.
 const useLive = (make, deps = []) => {
   const [rows, setRows] = useState([]);
@@ -29,8 +125,9 @@ const useLive = (make, deps = []) => {
 function AdminDashboard({ navigation }) {
   const insets = useSafeAreaInsets();
   const [ok, setOk] = useState(false);
-  const [tab, setTab] = useState('commissions');
+  const [tab, setTab] = useState('payments');
   const [busyId, setBusyId] = useState(null);
+  const [filter, setFilter] = useState('all');
 
   // Only the owner's signed-in account may see this screen.
   useEffect(() => {
@@ -41,6 +138,7 @@ function AdminDashboard({ navigation }) {
   const claimed = useLive(() => db.collection('partimeRequest').where('commissionStatus', '==', 'claimed'));
   const owed = useLive(() => db.collection('partimeRequest').where('commissionStatus', '==', 'owed'));
   const received = useLive(() => db.collection('partimeRequest').where('commissionStatus', '==', 'confirmed'));
+  const payments = useLive(() => db.collection('partimeRequest').where('paymentStatus', 'in', ['claimed', 'confirmed', 'disputed']));
   const feesClaimed = useLive(() => db.collection('fulltimeRequest').where('requestFee.status', '==', 'claimed'));
   const feesConfirmed = useLive(() => db.collection('fulltimeRequest').where('requestFee.status', '==', 'confirmed'));
 
@@ -113,14 +211,37 @@ function AdminDashboard({ navigation }) {
 
         <View style={styles.tabs}>
           {[
-            ['commissions', `Commissions (${claimed.length})`],
-            ['fees', `Request fees (${feesClaimed.length})`],
+            ['payments', `Payments (${payments.length})`],
+            ['commissions', `Fees (${claimed.length})`],
+            ['fees', `Requests (${feesClaimed.length})`],
           ].map(([k, label]) => (
             <TouchableOpacity key={k} style={[styles.tab, tab === k && styles.tabOn]} onPress={() => setTab(k)}>
               <Text style={[styles.tabText, tab === k && { color: colors.white }]}>{label}</Text>
             </TouchableOpacity>
           ))}
         </View>
+
+        {tab === 'payments' ? (
+          <>
+            <View style={styles.filters}>
+              {[['all', 'All'], ['progress', 'In progress'], ['denied', 'Denied'], ['done', 'Complete']].map(([k, label]) => (
+                <TouchableOpacity key={k} style={[styles.filter, filter === k && styles.filterOn]} onPress={() => setFilter(k)}>
+                  <Text style={[styles.filterText, filter === k && { color: colors.white }]}>{label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            {(() => {
+              const latest = (j) => Math.max(j.commissionConfirmedAt || 0, j.commissionClaimedAt || 0, j.paymentConfirmedAt || 0, j.paymentDisputedAt || 0, j.paymentClaimedAt || 0);
+              const list = payments
+                .filter((j) => {
+                  const o = overall(j).tone;
+                  return filter === 'all' || (filter === 'denied' && o === 'bad') || (filter === 'done' && o === 'good') || (filter === 'progress' && (o === 'info' || o === 'warn'));
+                })
+                .sort((a, b) => latest(b) - latest(a));
+              return list.length === 0 ? <Text style={styles.empty}>No payments here yet.</Text> : list.map((j) => <PaymentCard key={j.id} j={j} />);
+            })()}
+          </>
+        ) : null}
 
         {tab === 'commissions' ? (
           <>
@@ -171,7 +292,9 @@ function AdminDashboard({ navigation }) {
                 </Card>
               ))}
           </>
-        ) : (
+        ) : null}
+
+        {tab === 'fees' ? (
           <>
             <Text style={styles.section}>Full-time request fees waiting for you</Text>
             {feesClaimed.length === 0 ? <Text style={styles.empty}>Nothing to confirm right now.</Text> : null}
@@ -209,7 +332,7 @@ function AdminDashboard({ navigation }) {
               </Card>
             ))}
           </>
-        )}
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -233,7 +356,22 @@ const styles = StyleSheet.create({
   tabText: { fontWeight: '800', color: colors.text, fontSize: 13 },
   section: { ...type.h2, marginTop: space.lg, marginBottom: space.sm },
   empty: { color: colors.muted, marginBottom: space.sm },
-  hint: { color: colors.muted, fontSize: 12, marginVertical: space.sm },
+  hint: { color: colors.muted, fontSize: 12, marginVertical: 2 },
+  rowTop: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.md },
+  pill: { borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 },
+  pillText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  stageRow: { flexDirection: 'row', gap: space.md },
+  rail: { alignItems: 'center', width: 18 },
+  dot: { width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  line: { flex: 1, width: 2, marginTop: 2, marginBottom: -2 },
+  stageText: { fontSize: 14, fontWeight: '700', color: colors.text },
+  link: { color: colors.primary, fontWeight: '800', fontSize: 13 },
+  logRow: { paddingVertical: 4, borderTopWidth: 1, borderTopColor: '#EEF0F3' },
+  logText: { fontSize: 13, color: colors.text },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginBottom: space.md },
+  filter: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: radius.pill, borderWidth: 1.5, borderColor: colors.border, backgroundColor: colors.white },
+  filterOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  filterText: { fontSize: 12, fontWeight: '800', color: colors.text },
   actions: { flexDirection: 'row', gap: space.sm },
 });
 
