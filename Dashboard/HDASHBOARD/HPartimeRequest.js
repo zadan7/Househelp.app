@@ -154,11 +154,13 @@ const HPartimeRequest = ({ navigation }) => {
                 </View>
                 <View style={styles.pricePill}>
                   <Text style={styles.priceText}>{naira(splitJobPay(job.totalCost).earnings)}</Text>
-                  <Text style={{ color: colors.muted, fontSize: 11 }}>You earn after {percentLabel} fee (job {naira(job.totalCost)})</Text>
+                  <Text style={{ color: colors.muted, fontSize: 11 }}>you earn, after {percentLabel} fee</Text>
                 </View>
               </View>
 
               <View>
+                <InfoRow label="Service" value={job.requestType} />
+                <InfoRow label="When" value={job.startDate || 'Now'} />
                 <InfoRow label="Apartment" value={job.apartmentType} />
                 <InfoRow label="Address" value={job.address} />
                 <InfoRow label="Phone" value={job.phone} />

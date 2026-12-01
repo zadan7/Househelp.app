@@ -53,7 +53,7 @@ export const priceFor = (basePrice, ctx) => roundTo50(Number(basePrice) * priceM
 /** Copy chores with the adjusted price, keeping the original as basePrice. Custom chores keep their own price. */
 export const adjustChores = (chores, ctx) =>
   chores.map((c) =>
-    c.custom ? c : { ...c, basePrice: c.basePrice ?? c.price, price: priceFor(c.basePrice ?? c.price, ctx) }
+    c.custom || c.flat ? c : { ...c, basePrice: c.basePrice ?? c.price, price: priceFor(c.basePrice ?? c.price, ctx) }
   );
 
 // ---------- how many househelps a job needs ----------

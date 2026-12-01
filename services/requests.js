@@ -6,9 +6,12 @@ import { db } from '../pages/firebase';
  * Posts a part-time job in the collection/shape the househelp screens listen to, and saves
  * the keys the map / arriving / job screens read. Returns the saved request (with its id).
  */
-export const postPartimeRequest = async (user, chores, apartment) => {
-  const apt = apartment || user.apartmentsize || '';
-  const count = helpersNeeded(apt, chores.length);
+export const postPartimeRequest = async (user, chores, apartment, extras = {}) => {
+  const { startDate = '', mode = '' } = extras;
+  const quick = mode === 'quick';
+  const apt = quick ? '' : apartment || user.apartmentsize || '';
+  // Quick tasks are always one househelp, whatever the size of the client's home.
+  const count = quick ? 1 : helpersNeeded(apt, chores.length);
   // Big homes get a team: one sub-job per househelp, each with its own share of the chores.
   // Every sub-job runs through the normal accept / arrive / work / pay flow on its own.
   const parts = count > 1 ? splitChores(chores, count) : [chores];
@@ -22,7 +25,8 @@ export const postPartimeRequest = async (user, chores, apartment) => {
     address: user.address || '',
     apartmentType: apt,
     location: user.location || null,
-    requestType: 'Part-time',
+    requestType: quick ? 'Quick task' : 'Part-time',
+    startDate: startDate || 'Now',
     status: 'pending',
     isjobcompleted: false,
   };

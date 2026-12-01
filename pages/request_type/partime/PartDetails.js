@@ -7,7 +7,7 @@ import { startGuestSession } from '../../../services/guest';
 import NigerianStateAndLGASelector from '../../../component/NigerianStateAndLGASelector';
 
 function PartDetails({ navigation, route }) {
-  const { chores = [], apartment = '', fulltimeRoute = null } = route?.params || {};
+  const { chores = [], apartment = '', fulltimeRoute = null, mode = '', startDate = '' } = route?.params || {};
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -17,7 +17,7 @@ function PartDetails({ navigation, route }) {
   const [LGA, setLga] = useState('');
   const [errors, setErrors] = useState({});
   const priced = adjustChores(chores, { state, lga: LGA, apartment });
-  const team = fulltimeRoute ? 1 : helpersNeeded(apartment, chores.length);
+  const team = fulltimeRoute || mode === 'quick' ? 1 : helpersNeeded(apartment, chores.length);
   const pricedTotal = priced.reduce((s, c) => s + (Number(c.price) || 0), 0);
 
   const clear = (k) => errors[k] && setErrors((p) => ({ ...p, [k]: undefined }));
@@ -51,7 +51,7 @@ function PartDetails({ navigation, route }) {
       }
 
       // Part-time: post the job in the same collection/shape the househelps already listen to.
-      const requestData = await postPartimeRequest(user, priced, apartment);
+      const requestData = await postPartimeRequest(user, priced, apartment, { startDate, mode });
 
       // Straight to the map, where nearby househelps are shown and notified.
       navigation.reset({

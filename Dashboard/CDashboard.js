@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 // "Favorites" and "Help Center" pointed at screens that are not registered in App.js, so
 // tapping them did nothing. They are kept as "Soon" tiles instead of dead buttons.
 const TILES = [
+  { title: 'All services', subtitle: 'Quick tasks, weekly, live-in, live-out', icon: 'apps-outline', screen: 'Request' },
   { title: 'Make request', subtitle: 'Book a part-time househelp', icon: 'create-outline', screen: 'cmakerequest' },
   { title: 'Full-time', subtitle: 'Live-in or live-out help', icon: 'business-outline', screen: 'cfulltimeselection' },
   { title: 'Pending jobs', subtitle: 'Requests awaiting a reply', icon: 'hourglass-outline', screen: 'requestconfirmation' },
