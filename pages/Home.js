@@ -3,6 +3,8 @@ import { View, Text, Image, ActivityIndicator, TouchableOpacity, StyleSheet } fr
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { Screen, Button } from '../component/ui';
+import { auth } from './firebase';
+import { isAdminEmail } from '../services/admin';
 import { Footer } from '../component/Footer';
 import { colors, space, radius, type, shadow } from '../component/theme';
 import logo from '../assets/Househelp.png';
@@ -36,6 +38,17 @@ function Home({ navigation }) {
         }
         if (hasClient) {
           navigation.reset({ index: 0, routes: [{ name: 'cdashboard' }] });
+          return;
+        }
+        // The owner stays signed in: reopen straight on the admin page.
+        const fbUser = await new Promise((resolve) => {
+          const off = auth.onAuthStateChanged((u) => {
+            off();
+            resolve(u);
+          });
+        });
+        if (isAdminEmail(fbUser?.email)) {
+          navigation.reset({ index: 0, routes: [{ name: 'admin' }] });
           return;
         }
       } catch (e) {

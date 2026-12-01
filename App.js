@@ -19,6 +19,7 @@ import { Guarantor } from './Guarantor/Guarantor';
 import { HousehelpDashboard } from './Dashboard/HDashboard';
 import { CSignup, CodeValidation2 } from './pages/CSignup';
 import { ClientDashboard } from './Dashboard/CDashboard';
+import { AdminDashboard } from './Dashboard/AdminDashboard';
 import { Profile } from './Dashboard/CDASHBOARD/Profile';
 import { Csettings } from './Dashboard/CDASHBOARD/Settings';
 import { MakeRequest } from './Dashboard/CDASHBOARD/Makerequest';
@@ -115,6 +116,7 @@ const MyStack = () => {
       <Stack.Screen name="codevalidation2" component={CodeValidation2} />
       <Stack.Screen name="hdashboard" component={HousehelpDashboard} />
       <Stack.Screen name="cdashboard" component={ClientDashboard} />
+      <Stack.Screen name="admin" component={AdminDashboard} />
       <Stack.Screen name="cprofile" component={Profile} />
       <Stack.Screen name="csettings" component={Csettings} />
       <Stack.Screen name="cmakerequest" component={MakeRequest} />

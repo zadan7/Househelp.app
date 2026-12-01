@@ -10,6 +10,7 @@ import {
   signInWithEmail, createEmailAccount, signInWithGoogle, signOut, currentUid,
   authErrorMessage, isGoogleConfigured,
 } from '../services/auth';
+import { isAdminEmail } from '../services/admin';
 import { registerForPushNotificationsAsync, registerForFcmToken } from '../services/notifications';
 import logo from '../assets/Househelp.png';
 // import Footer from '../component/Footer';
@@ -119,7 +120,12 @@ function Login({ navigation }) {
       let hh = null;
       let cl = null;
       try {
-        await signInWithEmail(typed, password);
+        const fbUser = await signInWithEmail(typed, password);
+        // The owner's account goes straight to the admin page.
+        if (isAdminEmail(fbUser?.email)) {
+          navigation.reset({ index: 0, routes: [{ name: 'admin' }] });
+          return;
+        }
         [hh, cl] = await Promise.all([
           findProfiles('househelps', typed).then((l) => l[0] || null),
           findProfiles('clients', typed).then((l) => l[0] || null),

@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ScrollView, Modal, Alert, ActivityIndicator, Ke
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { db } from '../pages/firebase';
+import { CommissionCard } from '../component/CommissionCard';
 import { Hmenu } from '../component/Menu';
 import { Header2 } from '../component/Header';
 import { Card, Field, Button } from '../component/ui';
@@ -14,6 +15,7 @@ const docExists = (snap) => (typeof snap.exists === 'function' ? snap.exists() :
 const Hwallet = ({ navigation }) => {
   const [loading, setLoading] = useState(true);
   const [balance, setBalance] = useState(0);
+  const [feeJobs, setFeeJobs] = useState([]); // completed jobs whose 10% fee is not settled yet
   const [pending, setPending] = useState(0);
   const [transactions, setTransactions] = useState([]);
   const [providerId, setProviderId] = useState(null);
@@ -28,6 +30,7 @@ const Hwallet = ({ navigation }) => {
   useEffect(() => {
     let unsubWallet = () => {};
     let unsubTx = () => {};
+    let unsubFees = () => {};
     let created = false;
 
     (async () => {
@@ -59,6 +62,18 @@ const Hwallet = ({ navigation }) => {
           () => {}
         );
 
+        unsubFees = db.collection('partimeRequest').where('househelpId', '==', user.id).onSnapshot(
+          (qs) => {
+            const list = [];
+            qs.forEach((d) => {
+              const j = { id: d.id, ...d.data() };
+              if (j.status === 'completed' && ['owed', 'claimed'].includes(j.commissionStatus)) list.push(j);
+            });
+            setFeeJobs(list);
+          },
+          () => {}
+        );
+
         unsubTx = db.collection('transactions').where('userId', '==', user.id).onSnapshot(
           (qs) => {
             const list = [];
@@ -77,6 +92,7 @@ const Hwallet = ({ navigation }) => {
     return () => {
       unsubWallet();
       unsubTx();
+      unsubFees();
     };
   }, []);
 
@@ -132,6 +148,9 @@ const Hwallet = ({ navigation }) => {
         <ActivityIndicator color={colors.primary} size="large" style={{ marginTop: space.xxl }} />
       ) : (
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          {feeJobs.map((j) => (
+            <CommissionCard key={j.id} job={j} househelpId={providerId} />
+          ))}
           <View style={styles.balanceCard}>
             <Text style={styles.balanceLabel}>Available to withdraw</Text>
             <Text style={styles.balanceAmount}>{naira(balance)}</Text>

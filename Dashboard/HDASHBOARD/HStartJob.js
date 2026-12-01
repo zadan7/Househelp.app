@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, TextInput
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db } from '../../pages/firebase';
+import { CommissionCard } from '../../component/CommissionCard';
 import { confirmPayment, disputePayment, FlowError } from '../../services/jobFlow';
 import { COMMISSION_RATE, percentLabel, splitJobPay } from '../../services/fees';
 import { Hmenu } from '../../component/Menu';
@@ -186,9 +187,9 @@ const HStartJob = ({ navigation, route }) => {
           {jobData.status === 'completed' ? (
             <Card title="Job completed" icon="checkmark-done-outline">
               <Text style={styles.reviewText}>Payment confirmed. You earned ₦{Number(jobData.househelpEarnings || 0).toLocaleString()}.</Text>
-              <Text style={styles.muted2}>The {percentLabel} platform fee (₦{Number(jobData.commission || 0).toLocaleString()}) is owed to Househelp.</Text>
             </Card>
           ) : null}
+          {jobData.status === 'completed' ? <CommissionCard job={jobData} househelpId={myId} /> : null}
 
           {allDone ? (
             <Card title="Review the client" icon="star-outline">

@@ -250,3 +250,56 @@ export const disputePayment = async (jobId, househelpId, note) => {
   });
   notifyUser(job.clientData?.fcmtoken, 'Payment not received', 'Your househelp has not received the transfer. Please check and try again.', jobId, 'requestconfirmation');
 };
+
+// ---------- 10% commission: househelp -> company, confirmed by the admin ----------
+//   completed + commissionStatus 'owed' --househelp "I have paid"--> 'claimed'
+//   'claimed' --admin confirms--> 'confirmed'      'claimed' --admin rejects--> 'owed' (with a note)
+
+export const claimCommission = (jobId, househelpId, reference) =>
+  run(jobId, (job) => {
+    if (job.househelpId !== househelpId) throw new FlowError('state', 'This job is not assigned to you.');
+    if (job.status !== 'completed') throw new FlowError('state', 'The job is not completed yet.');
+    if (job.commissionStatus === 'claimed') throw new FlowError('claimed', 'You already told us you paid. Waiting for the admin to confirm.');
+    if (job.commissionStatus === 'confirmed') throw new FlowError('state', 'This fee is already settled.');
+    return {
+      patch: {
+        commissionStatus: 'claimed',
+        commissionClaimedAt: Date.now(),
+        commissionReference: reference || '',
+        commissionRejectNote: firestore.FieldValue.delete(),
+      },
+    };
+  });
+
+export const setCommissionDecision = async (jobId, confirmed, note) => {
+  const { job } = await run(jobId, (job) => {
+    if (job.commissionStatus !== 'claimed') throw new FlowError('state', 'This payment is not waiting for a decision.');
+    return {
+      patch: confirmed
+        ? { commissionStatus: 'confirmed', commissionConfirmedAt: Date.now() }
+        : { commissionStatus: 'owed', commissionRejectNote: note || 'Not received', commissionRejectedAt: Date.now() },
+    };
+  });
+  notifyUser(
+    job.househelpdata?.fcmtoken,
+    confirmed ? 'Platform fee confirmed' : 'Platform fee not received',
+    confirmed
+      ? `Thank you. We received your ₦${Number(job.commission || 0).toLocaleString()} platform fee.`
+      : `We did not receive your ₦${Number(job.commission || 0).toLocaleString()} platform fee. Please check and pay again.`,
+    jobId,
+    'hpartime'
+  );
+};
+
+/** Admin decision on a client's full-time request fee (collection: fulltimeRequest). */
+export const setRequestFeeDecision = (requestId, confirmed, note) => {
+  const r = db.collection('fulltimeRequest').doc(requestId);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(r);
+    if (!snap.exists) throw new FlowError('gone', 'This request no longer exists.');
+    if (snap.data().requestFee?.status !== 'claimed') throw new FlowError('state', 'This fee is not waiting for a decision.');
+    tx.update(r, confirmed
+      ? { 'requestFee.status': 'confirmed', 'requestFee.confirmedAt': Date.now() }
+      : { 'requestFee.status': 'rejected', 'requestFee.rejectNote': note || 'Not received', 'requestFee.rejectedAt': Date.now() });
+  });
+};
