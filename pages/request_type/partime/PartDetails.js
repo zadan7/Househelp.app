@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, Text } from 'react-native';
 import { Screen, ScreenHeader, Card, Field, Button } from '../../../component/ui';
+import { adjustChores } from '../../../services/pricing';
 import { postPartimeRequest } from '../../../services/requests';
 import { startGuestSession } from '../../../services/guest';
 import NigerianStateAndLGASelector from '../../../component/NigerianStateAndLGASelector';
@@ -15,6 +16,8 @@ function PartDetails({ navigation, route }) {
   const [state, setState] = useState('');
   const [LGA, setLga] = useState('');
   const [errors, setErrors] = useState({});
+  const priced = adjustChores(chores, { state, lga: LGA, apartment });
+  const pricedTotal = priced.reduce((s, c) => s + (Number(c.price) || 0), 0);
 
   const clear = (k) => errors[k] && setErrors((p) => ({ ...p, [k]: undefined }));
 
@@ -47,7 +50,7 @@ function PartDetails({ navigation, route }) {
       }
 
       // Part-time: post the job in the same collection/shape the househelps already listen to.
-      const requestData = await postPartimeRequest(user, chores, apartment);
+      const requestData = await postPartimeRequest(user, priced, apartment);
 
       // Straight to the map, where nearby househelps are shown and notified.
       navigation.reset({
@@ -71,6 +74,9 @@ function PartDetails({ navigation, route }) {
         <Field label="Address" value={address} onChangeText={(t) => { setAddress(t); clear('address'); }} error={errors.address} />
         <Field label="Email" value={email} onChangeText={(t) => { setEmail(t); clear('email'); }} error={errors.email} keyboardType="email-address" autoCapitalize="none" />
       </Card>
+      {!fulltimeRoute ? (
+        <Text style={{ fontWeight: '800', fontSize: 18, marginVertical: 12 }}>Total: ₦{pricedTotal.toLocaleString()}</Text>
+      ) : null}
       <Button title={fulltimeRoute ? 'Continue' : 'Find a househelp'} onPress={done} loading={loading} disabled={loading} />
     </Screen>
   );

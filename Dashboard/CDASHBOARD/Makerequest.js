@@ -6,6 +6,7 @@ import { Cmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import { Card, Field, Button } from '../../component/ui';
 import { colors, space, radius, type } from '../../component/theme';
+import { adjustChores } from '../../services/pricing';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const naira = (n) => `₦${Number(n || 0).toLocaleString()}`;
@@ -29,6 +30,14 @@ const MakeRequest = ({ navigation }) => {
   ];
 
   const [allChores, setAllChores] = useState(chores);
+
+  // Re-price the standard chores for this client's region and home size once we know them.
+  useEffect(() => {
+    if (!user) return;
+    const ctx = { state: user.state, lga: user.lga, apartment: user.apartmentsize };
+    setAllChores((prev) => adjustChores(prev, ctx));
+    setSelectedChores((prev) => adjustChores(prev, ctx));
+  }, [user]);
 
   useEffect(() => {
     const fetchUserData = async () => {
@@ -64,6 +73,7 @@ const MakeRequest = ({ navigation }) => {
       id: Date.now(),
       chore: customChore.trim(),
       price: parseInt(customPrice),
+      custom: true,
     };
 
     setAllChores([...allChores, newChore]);

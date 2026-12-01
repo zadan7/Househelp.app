@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { adjustChores } from '../../../services/pricing';
 import { postPartimeRequest } from '../../../services/requests';
 import { Screen, ScreenHeader, Button } from '../../../component/ui';
 import { colors, space, radius, type, shadow } from '../../../component/theme';
@@ -33,10 +34,18 @@ function SelectChores({ navigation }) {
     })();
   }, []);
 
+  // Logged-in clients: prices reflect their region and home size. Guests give their location
+  // on the next screen, so they see base prices here and the final total there.
+  const ctx = useMemo(() => ({ state: user?.state, lga: user?.lga, apartment: apartment || user?.apartmentsize }), [user, apartment]);
+  const chores = useMemo(() => (user ? adjustChores(CHORES, ctx) : CHORES), [user, ctx]);
   const total = useMemo(() => selected.reduce((s, c) => s + c.price, 0), [selected]);
 
   const toggle = (chore) =>
     setSelected((prev) => (prev.some((c) => c.id === chore.id) ? prev.filter((c) => c.id !== chore.id) : [...prev, chore]));
+  // If the loaded user changes the prices after chores were ticked, keep the totals in sync.
+  useEffect(() => {
+    setSelected((prev) => prev.map((p) => chores.find((c) => c.id === p.id) || p));
+  }, [chores]);
 
   const submit = async () => {
     if (selected.length === 0) return Alert.alert('Select chores', 'Please select at least one chore.');
@@ -67,7 +76,7 @@ function SelectChores({ navigation }) {
         step={2}
         totalSteps={2}
       />
-      {CHORES.map((c) => {
+      {chores.map((c) => {
         const on = selected.some((x) => x.id === c.id);
         return (
           <TouchableOpacity key={c.id} style={[styles.row, on && styles.rowOn]} activeOpacity={0.85} onPress={() => toggle(c)}>
@@ -78,9 +87,14 @@ function SelectChores({ navigation }) {
         );
       })}
       <View style={styles.totalBar}>
-        <Text style={type.h2}>Total</Text>
+        <Text style={type.h2}>{user ? 'Total' : 'Estimated total'}</Text>
         <Text style={styles.total}>₦{total}</Text>
       </View>
+      {!user ? (
+        <Text style={{ color: colors.muted, fontSize: 12, marginBottom: space.md }}>
+          Final price depends on your location and home size and is shown on the next screen.
+        </Text>
+      ) : null}
       <Button title="Confirm request" onPress={submit} loading={loading} disabled={loading} />
     </Screen>
   );
