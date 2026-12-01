@@ -6,7 +6,6 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "package": "com.househelp.app",
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
@@ -51,6 +50,8 @@
       "expo-build-properties",
       "@react-native-firebase/app",
       "@react-native-firebase/auth",
+      "@react-native-google-signin/google-signin",
+      "./plugins/withAndroidRepos",
       "expo-notifications",
 
       [
@@ -59,10 +60,12 @@
           "locationAlwaysAndWhenInUsePermission": "Allow $(PRODUCT_NAME) to access your location even when the app is in the background. This is necessary for showing your location on the map and providing location-based services.",
           "locationWhenInUsePermission": "Allow $(PRODUCT_NAME) to access your location while you are using the app. This is necessary for showing your location on the map and providing location-based services."
         }
-      ] 
+      ] ,
+      "@rnmapbox/maps"
     
     ],
     "extra": {
+      "googleWebClientId": "",
       "monnifyApiKey": "MK_TEST_TJDXJAS0YD",
       "monnifyContractCode": "5732437028",
       "monnifySecretKey": "JWBN0NAKE8TM537U891LLUX5R45PR33W",

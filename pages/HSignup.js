@@ -15,6 +15,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { Screen, ScreenHeader, Card, Field, Select, Chips, PhotoTile, Button, ErrorText } from '../component/ui';
 import { colors, space, radius } from '../component/theme';
 import { generateVerificationCode, sendVerificationEmail } from '../services/verification';
+import {
+  signInWithGoogle, createEmailAccount, currentUid, authErrorMessage, isGoogleConfigured,
+} from '../services/auth';
 
 
 // import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -51,6 +54,27 @@ function HSignup({ navigation }) {
   const [locStatus, setLocStatus] = useState('loading'); // loading | ok | denied
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
+  const [googleUid, setGoogleUid] = useState(null); // set when the user chose "Sign up with Google"
+
+  const continueWithGoogle = async () => {
+    try {
+      const result = await signInWithGoogle();
+      if (!result) return;
+      const { profile, user } = result;
+      setGoogleUid(user.uid);
+      setForm((f) => ({
+        ...f,
+        email: profile.email,
+        firstname: f.firstname || profile.firstname,
+        lastname: f.lastname || profile.lastname,
+        password: '',
+        Cpassword: '',
+      }));
+      setErrors((e) => ({ ...e, email: undefined, firstname: undefined, lastname: undefined }));
+    } catch (e) {
+      Alert.alert('Google sign-in', authErrorMessage(e));
+    }
+  };
 
   const jobOptions = ["Nanny", "Cook", "Cleaner", "Driver", "Gardener", "Housekeeper", "Security", "Caregiver", "Househelp"];
 
@@ -144,8 +168,10 @@ function HSignup({ navigation }) {
     if (!f.lastname.trim()) e.lastname = 'Enter your last name.';
     if (!/^\+?\d{10,14}$/.test(f.phone.replace(/[\s-]/g, ''))) e.phone = 'Enter a valid phone number.';
     if (!/\S+@\S+\.\S+/.test(f.email.trim())) e.email = 'Enter a valid email address.';
-    if (f.password.length < 6) e.password = 'Use at least 6 characters.';
-    if (f.password !== f.Cpassword) e.Cpassword = 'Passwords do not match.';
+    if (!googleUid) {
+      if (f.password.length < 6) e.password = 'Use at least 6 characters.';
+      if (f.password !== f.Cpassword) e.Cpassword = 'Passwords do not match.';
+    }
     if (!/^\d{10}$/.test(f.accountnumber.trim())) e.accountnumber = 'Enter your 10-digit account number.';
     if (!f.bankcode) e.bankcode = 'Select your bank.';
     if (!f.address.trim()) e.address = 'Enter your address.';
@@ -180,9 +206,11 @@ function HSignup({ navigation }) {
         return;
       }
 
+      // This code also links the househelp to their guarantor, so Google users get one too;
+      // it is just not emailed because Google already verified the address.
       const verificationCode = generateVerificationCode();
       const fullName = `${form.firstname.trim()} ${form.lastname.trim()}`;
-      await sendVerificationEmail({ name: fullName, code: verificationCode, email });
+      if (!googleUid) await sendVerificationEmail({ name: fullName, code: verificationCode, email });
 
       // Same storage keys the verification step already reads, plus the bank details
       // that were being collected but never saved.
@@ -204,7 +232,6 @@ function HSignup({ navigation }) {
           selectedJobs,
           verificationCode,
           facePicture,
-          password: form.password,
           accountnumber: form.accountnumber.trim(),
           bankcode: form.bankcode,
         })),
@@ -221,7 +248,8 @@ function HSignup({ navigation }) {
         AsyncStorage.setItem('selectedJobs', JSON.stringify(selectedJobs)),
         AsyncStorage.setItem('code', verificationCode),
         AsyncStorage.setItem('facepicture', facePicture),
-        AsyncStorage.setItem('password', form.password),
+        AsyncStorage.setItem('password', googleUid ? '' : form.password),
+        googleUid ? AsyncStorage.setItem('googleuid', googleUid) : AsyncStorage.removeItem('googleuid'),
         AsyncStorage.setItem('hlocation', JSON.stringify(location)),
         AsyncStorage.setItem('haccountnumber', form.accountnumber.trim()),
         AsyncStorage.setItem('hbankcode', form.bankcode),
@@ -244,19 +272,28 @@ function HSignup({ navigation }) {
         totalSteps={3}
       />
 
+      {isGoogleConfigured() && !googleUid ? (
+        <Button title="Sign up with Google" variant="secondary" onPress={continueWithGoogle} />
+      ) : null}
+      {googleUid ? (
+        <Text style={{ color: colors.muted, fontSize: 13 }}>Signed in with Google. No password needed.</Text>
+      ) : null}
+
       <Card title="About you" icon="person-outline">
         <Field label="First name" value={form.firstname} onChangeText={set('firstname')} error={errors.firstname} autoCapitalize="words" />
         <Field label="Last name" value={form.lastname} onChangeText={set('lastname')} error={errors.lastname} autoCapitalize="words" />
         <Field label="Phone number" value={form.phone} onChangeText={set('phone')} error={errors.phone} keyboardType="phone-pad" placeholder="08012345678" />
-        <Field label="Email" value={form.email} onChangeText={set('email')} error={errors.email} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />
+        <Field label="Email" value={form.email} onChangeText={set('email')} error={errors.email} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} editable={!googleUid} />
         <Field label="Date of birth" value={form.dateOfBirth} onChangeText={set('dateOfBirth')} error={errors.dateOfBirth} placeholder="DD/MM/YYYY" keyboardType="numbers-and-punctuation" hint="You must be 18 or older" />
         <Select label="Gender" value={form.gender} onChange={set('gender')} items={['Male', 'Female']} placeholder="Select gender" error={errors.gender} />
       </Card>
 
-      <Card title="Password" icon="lock-closed-outline">
-        <Field label="Password" value={form.password} onChangeText={set('password')} error={errors.password} secure hint="At least 6 characters" autoCapitalize="none" />
-        <Field label="Confirm password" value={form.Cpassword} onChangeText={set('Cpassword')} error={errors.Cpassword} secure autoCapitalize="none" />
-      </Card>
+      {!googleUid ? (
+        <Card title="Password" icon="lock-closed-outline">
+          <Field label="Password" value={form.password} onChangeText={set('password')} error={errors.password} secure hint="At least 6 characters" autoCapitalize="none" />
+          <Field label="Confirm password" value={form.Cpassword} onChangeText={set('Cpassword')} error={errors.Cpassword} secure autoCapitalize="none" />
+        </Card>
+      ) : null}
 
       <Card title="Where you get paid" icon="wallet-outline">
         <Text style={{ color: colors.muted, fontSize: 13 }}>
@@ -499,6 +536,7 @@ async function registerForPushNotificationsAsync() {
         const hLocation = await AsyncStorage.getItem("hlocation");
         const haccountnumber = await AsyncStorage.getItem("haccountnumber");
         const hbankcode = await AsyncStorage.getItem("hbankcode");
+        const hgoogleuid = (await AsyncStorage.getItem("googleuid")) || null;
         const storedURI = await AsyncStorage.getItem("facepicture");
         console.log("CodeValidation: Fetched all data, hname:", hname, "hemail:", hemail, "storedURI:", storedURI);
         
@@ -541,6 +579,7 @@ async function registerForPushNotificationsAsync() {
           experience: hexperience,
           selectedJobs: JSON.parse(hselectedJob || "[]"),
           password: hpassword,
+          googleUid: hgoogleuid,
           accountnumber: haccountnumber,
           bankcode: hbankcode,
           location: JSON.parse(hLocation || "{}"),
@@ -567,7 +606,7 @@ async function registerForPushNotificationsAsync() {
   console.log("CodeValidation: handleDone started, comparing codes", { code, code2 });
 
   await AsyncStorage.getItem 
-  if (code2 == code) {
+  if (data.googleUid || code2 == code) {
     console.log("CodeValidation: Code verified, proceeding with registration");
     // Alert.alert("Success", "Code verified! Completing registration...");
     setIsLoading(true); // Show loading indicator during final steps
@@ -595,13 +634,34 @@ async function registerForPushNotificationsAsync() {
         Alert.alert("Photo upload failed", "We could not upload your profile photo. Check your connection and try again.");
         return;
       }
-      const docId = await uploadDataToFirestore("househelps", { ...data, url: photoUrl, uri: photoUrl });
+      // Create the Firebase Auth account (Google users already have one).
+      let uid;
+      try {
+        if (data.googleUid) {
+          uid = currentUid();
+          if (uid !== data.googleUid) {
+            setIsLoading(false);
+            Alert.alert("Google session expired", 'Please go back and tap "Sign up with Google" again.');
+            return;
+          }
+        } else {
+          uid = (await createEmailAccount(data.email, data.password)).uid;
+        }
+      } catch (authError) {
+        setIsLoading(false);
+        Alert.alert("Could not create your account", authErrorMessage(authError));
+        return;
+      }
+
+      // The password lives in Firebase Auth only, never in the database.
+      const { password: _pw, googleUid: _g, ...safeData } = data;
+      const record = { ...safeData, uid, authProvider: data.googleUid ? "google" : "password", url: photoUrl, uri: photoUrl };
+      const docId = await uploadDataToFirestore("househelps", record);
       setIsLoading(false);
-      
 
       if (docId) {
-        setIsLoading(false); // Hide loading indicator
-        navigation.navigate("Guarantor", { data2: { ...data, url: photoUrl, uri: photoUrl } });
+        await AsyncStorage.multiRemove(["password", "googleuid"]);
+        navigation.navigate("Guarantor", { data2: record });
       }
     } catch (error) {
       setIsLoading(false);
@@ -625,13 +685,13 @@ if (isLoading) {
     <Screen>
       <ScreenHeader
         title="Verify your email"
-        subtitle={email ? `Enter the 6-digit code we sent to ${email}.` : 'Enter the code we emailed you.'}
+        subtitle={data.googleUid ? `Ready to create your account for ${email}.` : email ? `Enter the 6-digit code we sent to ${email}.` : 'Enter the code we emailed you.'}
         onBack={() => navigation.goBack()}
         step={2}
         totalSteps={3}
       />
       <Card>
-        <Field
+        {data.googleUid ? null : <Field
           label="Verification code"
           value={code2}
           onChangeText={(t) => setCode2(t.replace(/[^0-9]/g, ''))}
@@ -640,8 +700,8 @@ if (isLoading) {
           placeholder="••••••"
           textAlign="center"
           inputStyle={{ fontSize: 26, letterSpacing: 8, fontWeight: '700' }}
-        />
-        <Button title="Confirm" onPress={handleDone} disabled={code2.length < 6} />
+        />}
+        <Button title={data.googleUid ? "Continue" : "Confirm"} onPress={handleDone} disabled={!data.googleUid && code2.length < 6} />
       </Card>
     </Screen>
   );

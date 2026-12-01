@@ -1,27 +1,302 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert, ActivityIndicator, Animated } from 'react-native';
-import MapView, { PROVIDER_GOOGLE, Marker } from 'react-native-maps';
+import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import {
+  View,
+  Text,
+  Image,
+  TouchableOpacity,
+  StyleSheet,
+  Alert,
+  ActivityIndicator,
+  Animated,
+  Easing,
+  ScrollView,
+} from 'react-native';
+import Mapbox from '@rnmapbox/maps';
 import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FontAwesome, Ionicons } from '@expo/vector-icons';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { db } from '../../pages/firebase';
-import { Header2 } from '../../component/Header';
 import { Cmenu } from '../../component/Menu';
-import { Button } from '../../component/ui';
-import { colors, space, radius, type, shadow } from '../../component/theme';
+
+// In Expo, only variables that start with EXPO_PUBLIC_ are available inside the app.
+// Put EXPO_PUBLIC_MAPBOX_TOKEN in your .env (and in EAS secrets), then make a new build.
+const MAPBOX_TOKEN = process.env.EXPO_PUBLIC_MAPBOX_TOKEN;
+Mapbox.setAccessToken(MAPBOX_TOKEN);
+
+const NOTIFY_URL = 'https://househelp-app-h28t.vercel.app/sendNotificationToUser';
+
+// If you know the exact field that stores the house-front picture, put its name here
+// (for example 'housefront' or 'housePicture'). Leave it as null to auto-detect.
+const HOUSE_PHOTO_FIELD = null;
+
+const U = {
+  black: '#0cb525',
+  white: '#FFFFFF',
+  grey1: '#F6F6F6',
+  grey2: '#EEEEEE',
+  grey3: '#DDDDDD',
+  text: '#000000',
+  muted: '#6B6B6B',
+  blue: '#276EF1',
+  star: '#F5B700',
+  green: '#0cb525',
+};
+
+const lift = {
+  shadowColor: '#000',
+  shadowOpacity: 0.18,
+  shadowRadius: 12,
+  shadowOffset: { width: 0, height: 4 },
+  elevation: 8,
+};
+
+const getCoords = (helper) => {
+  try {
+    if (!helper?.location) return null;
+    const loc = typeof helper.location === 'string' ? JSON.parse(helper.location) : helper.location;
+    const lat = parseFloat(loc?.latitude);
+    const lng = parseFloat(loc?.longitude);
+    if (isNaN(lat) || isNaN(lng)) return null;
+    return [lng, lat]; // Mapbox order: [longitude, latitude]
+  } catch (e) {
+    return null;
+  }
+};
+
+// The picture is saved as data.url (uploaded link) or data.uri (local file).
+// We check both, plus a few common fallbacks, and prefer the hosted url.
+const getPhoto = (helper) => {
+  if (!helper) return null;
+  const candidates = [
+    helper.data?.url,
+    helper.data?.uri,
+    helper.url,
+    helper.uri,
+    helper.photo?.url,
+    helper.photo?.uri,
+    helper.picture?.url,
+    helper.picture?.uri,
+    typeof helper.photo === 'string' ? helper.photo : null,
+    typeof helper.picture === 'string' ? helper.picture : null,
+    typeof helper.image === 'string' ? helper.image : null,
+  ];
+  const found = candidates.find((c) => typeof c === 'string' && c.trim().length > 0);
+  return found ? found.trim() : null;
+};
+
+// ---- House-front picture of the client -------------------------------------------------------
+const IMAGE_LINK = /^(https?:|file:|content:|data:image)/i;
+
+const uriFromValue = (v) => {
+  if (!v) return null;
+  if (typeof v === 'string') return IMAGE_LINK.test(v.trim()) ? v.trim() : null;
+  if (typeof v === 'object') {
+    const inner = v.url || v.uri || v.downloadURL || v.downloadUrl;
+    if (typeof inner === 'string' && IMAGE_LINK.test(inner.trim())) return inner.trim();
+  }
+  return null;
+};
+
+// Walks through an object (up to 3 levels deep) looking for a field whose NAME mentions the house
+// and whose VALUE is an image link, e.g. housefront, houseFrontPicture, housePhoto, compoundImage.
+const findHousePhoto = (obj, depth = 0) => {
+  if (!obj || typeof obj !== 'object' || depth > 3) return null;
+
+  if (HOUSE_PHOTO_FIELD && obj[HOUSE_PHOTO_FIELD]) {
+    const exact = uriFromValue(obj[HOUSE_PHOTO_FIELD]);
+    if (exact) return exact;
+  }
+
+  const entries = Object.entries(obj);
+  for (const [key, value] of entries) {
+    if (/house|front|compound|building|apartment.*(pic|photo|image)/i.test(key)) {
+      const uri = uriFromValue(value);
+      if (uri) return uri;
+    }
+  }
+  for (const [, value] of entries) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const nested = findHousePhoto(value, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return null;
+};
+
+const getHousePhoto = (...sources) => {
+  for (const src of sources) {
+    const found = findHousePhoto(src);
+    if (found) return found;
+  }
+  return null;
+};
+// -----------------------------------------------------------------------------------------------
+
+const initials = (name) =>
+  (name || 'H')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
+
+// Straight-line distance in km between two [lng, lat] points.
+const distanceKm = (a, b) => {
+  if (!a || !b) return null;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(b[1] - a[1]);
+  const dLng = toRad(b[0] - a[0]);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a[1])) * Math.cos(toRad(b[1])) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+};
+
+const formatDistance = (km) => {
+  if (km == null) return null;
+  return km < 1 ? `${Math.round(km * 1000)} m away` : `${km.toFixed(1)} km away`;
+};
+
+const formatDuration = (seconds) => {
+  if (seconds == null) return null;
+  const mins = Math.max(1, Math.round(seconds / 60));
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `${h} hr ${m} min` : `${h} hr`;
+};
+
+const formatKm = (km) => (km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`);
+
+// Shows the photo when there is one and it loads; otherwise falls back to initials.
+const Avatar = ({ helper, size = 40, active = false, style }) => {
+  const uri = getPhoto(helper);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [uri]);
+
+  const base = { width: size, height: size, borderRadius: size / 2 };
+  if (uri && !failed) {
+    return (
+      <Image
+        source={{ uri }}
+        style={[base, { backgroundColor: U.grey2 }, style]}
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  return (
+    <View
+      style={[
+        base,
+        { backgroundColor: active ? U.black : U.grey2, alignItems: 'center', justifyContent: 'center' },
+        style,
+      ]}
+    >
+      <Text style={{ fontSize: size * 0.36, fontWeight: '800', color: active ? U.white : U.text }}>
+        {initials(helper?.name || helper?.househelpName)}
+      </Text>
+    </View>
+  );
+};
+
+const Stars = ({ rating, size = 12 }) => (
+  <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+    <FontAwesome name="star" size={size} color={U.star} />
+    <Text style={{ fontSize: size, fontWeight: '700', color: U.text, marginLeft: 4 }}>{rating.toFixed(1)}</Text>
+  </View>
+);
+
+// Summary box: "Ada is 12 min away · 3.4 km"
+const RouteSummary = ({ route, loading, name }) => {
+  if (loading) {
+    return (
+      <View style={styles.routeBox}>
+        <ActivityIndicator size="small" color={U.green} />
+        <Text style={styles.routeText}>Finding the best route…</Text>
+      </View>
+    );
+  }
+  if (!route) return null;
+  return (
+    <View style={styles.routeBox}>
+      <Ionicons name="navigate" size={18} color={U.blue} />
+      <Text style={styles.routeText}>
+        {name ? `${name} is ` : ''}
+        {formatDuration(route.seconds)} away · {formatKm(route.km)}
+        {route.approximate ? ' (estimate)' : ''}
+      </Text>
+    </View>
+  );
+};
+
+// Client location marker: the house-front photo on a pin, with a pulsing dot at the exact spot.
+// Falls back to the plain pulsing blue dot when there is no photo (or it fails to load).
+const MyLocationPin = ({ photo }) => {
+  const pulse = useRef(new Animated.Value(0)).current;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [photo]);
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.timing(pulse, { toValue: 1, duration: 1800, easing: Easing.out(Easing.quad), useNativeDriver: true })
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+
+  const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
+  const opacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.45, 0] });
+
+  const dot = (
+    <View style={styles.meWrap}>
+      <Animated.View style={[styles.meHalo, { opacity, transform: [{ scale }] }]} />
+      <View style={styles.meRing}>
+        <View style={styles.meCore} />
+      </View>
+    </View>
+  );
+
+  if (!photo || failed) return dot;
+
+  return (
+    <View style={styles.housePinWrap}>
+      <View style={styles.housePhotoBox}>
+        <Image
+          source={{ uri: photo }}
+          style={styles.housePhoto}
+          resizeMode="cover"
+          onError={() => setFailed(true)}
+        />
+      </View>
+      <View style={styles.houseTail} />
+      {dot}
+    </View>
+  );
+};
 
 const CMappage = ({ navigation }) => {
   useKeepAwake(); // keep the screen on while tracking
   const insets = useSafeAreaInsets();
+  const cameraRef = useRef(null);
+  const notifiedRef = useRef(false); // so the automatic alert only goes out once
+  const routeReqRef = useRef(0); // ignores old route responses if the client taps quickly
   const [location, setLocation] = useState(null);
   const [househelps, setHousehelps] = useState([]);
   const [requestData, setRequestData] = useState(null);
   const [selectedHelper, setSelectedHelper] = useState(null);
+  const [infoHelper, setInfoHelper] = useState(null);
+  const [notifying, setNotifying] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [loading, setLoading] = useState(true);
   const [jobId, setJobId] = useState(null);
   const [problem, setProblem] = useState('');
+  const [sheetHeight, setSheetHeight] = useState(0);
+  const [route, setRoute] = useState(null); // { helperId, geometry, km, seconds, approximate }
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [clientDoc, setClientDoc] = useState(null); // the client's own record (may hold the house photo)
   const bounceValue = useRef(new Animated.Value(1)).current;
 
   // 1. Initial data and location
@@ -79,51 +354,118 @@ const CMappage = ({ navigation }) => {
     return () => unsubscribe();
   }, [jobId]);
 
+  // 2b. Load the client's own record in case the house photo is saved there instead of in the job.
+  //     Tries the "clients" collection by clientId. Change the collection name if yours differs.
+  const clientId = requestData?.clientId;
+  useEffect(() => {
+    if (!clientId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const snap = await db.collection('clients').doc(String(clientId)).get();
+        if (!cancelled && snap.exists) {
+          const { password, ...safe } = snap.data();
+          setClientDoc(safe);
+        }
+      } catch (e) {
+        // not fatal: the photo may live in the request instead
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId]);
+
   // 3. Pop animation when a househelp is selected
   useEffect(() => {
     if (selectedHelper) {
       Animated.sequence([
-        Animated.timing(bounceValue, { toValue: 1.5, duration: 200, useNativeDriver: true }),
-        Animated.spring(bounceValue, { toValue: 1, friction: 3, useNativeDriver: true }),
+        Animated.timing(bounceValue, { toValue: 1.2, duration: 160, useNativeDriver: true }),
+        Animated.spring(bounceValue, { toValue: 1, friction: 4, useNativeDriver: true }),
       ]).start();
     }
   }, [selectedHelper]);
 
-  // 4. Notify househelps in the same LGA
-  const handleSendPushNotification = async () => {
+  // The client's house-front photo (job request first, then the client's own record).
+  const housePhoto = useMemo(
+    () => getHousePhoto(requestData?.clientData, requestData, clientDoc),
+    [requestData, clientDoc]
+  );
+
+  // Debug help: if no photo is found, print the field names so we can see what is saved.
+  useEffect(() => {
+    if (__DEV__ && requestData && !housePhoto) {
+      console.log('House photo not found. clientData fields:', Object.keys(requestData.clientData || {}));
+      console.log('Request fields:', Object.keys(requestData || {}));
+      console.log('Client record fields:', Object.keys(clientDoc || {}));
+    }
+  }, [housePhoto, requestData, clientDoc]);
+
+  // Builds the notification text from the job so bulk and single sends match.
+  const buildNotificationPayload = (token) => ({
+    token,
+    title: `New Job in ${requestData?.clientData?.lga || 'your area'}`,
+    jobId: requestData?.id,
+    body: `Job: ${requestData?.chores?.map((c) => c.chore).join(', ')} \nPay: ₦${requestData?.totalCost}\nClient: Mr ${requestData?.clientData?.firstname} Apartment Size: ${requestData?.clientData?.apartmentsize}`,
+  });
+
+  // 4. Notify househelps in the same LGA (all at once instead of one by one)
+  const handleSendPushNotification = async (silent = false) => {
     if (!requestData?.clientData) return;
     try {
-      let sent = 0;
-      for (const help of househelps) {
-        if (help.lga === requestData.clientData.lga && help.fcmtoken) {
-          await fetch('https://househelp-app-h28t.vercel.app/sendNotificationToUser', {
+      const targets = househelps.filter(
+        (h) => h.lga === requestData.clientData.lga && h.fcmtoken
+      );
+      const results = await Promise.allSettled(
+        targets.map((h) =>
+          fetch(NOTIFY_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              token: help.fcmtoken,
-              title: `New Job in ${requestData.clientData.lga}`,
-              jobId: requestData.id,
-              body: `Job: ${requestData.chores?.map((c) => c.chore).join(', ')} \nPay: ₦${requestData.totalCost}
-             \n Client: Mr ${requestData.clientData.firstname} Apartment Size:${requestData.clientData.apartmentsize}`,
-            }),
-          });
-          sent++;
-        }
-      }
-      Alert.alert('Sent', `${sent} nearby househelps have been notified.`);
+            body: JSON.stringify(buildNotificationPayload(h.fcmtoken)),
+          })
+        )
+      );
+      const sent = results.filter((r) => r.status === 'fulfilled' && r.value.ok).length;
+      if (!silent) Alert.alert('Sent', `${sent} nearby househelps have been notified.`);
     } catch (e) {
-      Alert.alert('Not sent', 'We could not notify nearby househelps. Try again.');
+      if (!silent) Alert.alert('Not sent', 'We could not notify nearby househelps. Try again.');
     }
   };
 
+  // 5. Notify ONE househelp (from the info card)
+  const handleNotifyOne = async (helper) => {
+    if (!requestData) return;
+    if (!helper?.fcmtoken) {
+      Alert.alert('Cannot notify', 'This househelp has not enabled notifications yet.');
+      return;
+    }
+    try {
+      setNotifying(true);
+      const res = await fetch(NOTIFY_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildNotificationPayload(helper.fcmtoken)),
+      });
+      if (!res.ok) throw new Error('bad response');
+      Alert.alert('Sent', `${helper.name || 'The househelp'} has been notified.`);
+    } catch (e) {
+      Alert.alert('Not sent', 'We could not notify this househelp. Try again.');
+    } finally {
+      setNotifying(false);
+    }
+  };
+
+  // Automatic alert: once, when the househelps first load (it used to re-fire on every change).
   useEffect(() => {
-    handleSendPushNotification();
-  }, [househelps]);
+    if (notifiedRef.current || househelps.length === 0 || !requestData?.clientData) return;
+    notifiedRef.current = true;
+    handleSendPushNotification(true);
+  }, [househelps, requestData]);
 
   const handleConfirm = async () => {
-    if (!selectedHelper || !requestData) return;
+    if (!selectedHelper || !requestData || confirming) return;
     try {
-      await AsyncStorage.setItem(jobId, JSON.stringify(requestData.id));
+      setConfirming(true);
       await db.collection('partimeRequest').doc(requestData.id).update({
         househelpName: selectedHelper.househelpName,
         househelpId: selectedHelper.househelpId,
@@ -135,29 +477,149 @@ const CMappage = ({ navigation }) => {
       navigation.navigate('arriving', { clientId: requestData.clientId, jobId: requestData.id });
     } catch (error) {
       Alert.alert('Error', 'Failed to confirm selection.');
+    } finally {
+      setConfirming(false);
     }
   };
+
+  const recenter = () => {
+    if (!location) return;
+    cameraRef.current?.setCamera({
+      centerCoordinate: [location.longitude, location.latitude],
+      zoomLevel: 14,
+      animationDuration: 600,
+    });
+  };
+
+  const myCoords = useMemo(
+    () => (location ? [location.longitude, location.latitude] : null),
+    [location]
+  );
+
+  // Zooms the map so the whole route is visible above the bottom sheet.
+  const fitToCoords = useCallback(
+    (coords) => {
+      if (!coords?.length) return;
+      let minLng = Infinity, minLat = Infinity, maxLng = -Infinity, maxLat = -Infinity;
+      coords.forEach(([lng, lat]) => {
+        if (lng < minLng) minLng = lng;
+        if (lng > maxLng) maxLng = lng;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+      });
+      cameraRef.current?.fitBounds(
+        [maxLng, maxLat],
+        [minLng, minLat],
+        [insets.top + 80, 50, (sheetHeight || 320) + 40, 50], // top, right, bottom, left
+        700
+      );
+    },
+    [insets.top, sheetHeight]
+  );
+
+  const clearRoute = useCallback(() => {
+    routeReqRef.current += 1;
+    setRoute(null);
+    setRouteLoading(false);
+  }, []);
+
+  // Draws the route from the househelp to the client and works out distance and time.
+  const showRouteTo = useCallback(
+    async (helper) => {
+      const from = getCoords(helper);
+      if (!from || !myCoords) {
+        clearRoute();
+        return;
+      }
+      const helperId = helper.id || helper.househelpId;
+      const reqId = ++routeReqRef.current;
+      setRoute(null);
+      setRouteLoading(true);
+      try {
+        // Househelp -> client. Use 'driving-traffic' instead of 'driving' to include live traffic.
+        const url =
+          `https://api.mapbox.com/directions/v5/mapbox/driving/` +
+          `${from[0]},${from[1]};${myCoords[0]},${myCoords[1]}` +
+          `?geometries=geojson&overview=full&access_token=${MAPBOX_TOKEN}`;
+        const res = await fetch(url);
+        const json = await res.json();
+        const best = json?.routes?.[0];
+        if (!best) throw new Error('no route');
+        if (reqId !== routeReqRef.current) return;
+        setRoute({
+          helperId,
+          geometry: best.geometry,
+          km: best.distance / 1000,
+          seconds: best.duration,
+        });
+        fitToCoords(best.geometry.coordinates);
+      } catch (e) {
+        if (reqId !== routeReqRef.current) return;
+        // Fallback: straight line with a rough 25 km/h city speed
+        const km = distanceKm(from, myCoords);
+        setRoute({
+          helperId,
+          geometry: { type: 'LineString', coordinates: [from, myCoords] },
+          km,
+          seconds: (km / 25) * 3600,
+          approximate: true,
+        });
+        fitToCoords([from, myCoords]);
+      } finally {
+        if (reqId === routeReqRef.current) setRouteLoading(false);
+      }
+    },
+    [myCoords, fitToCoords, clearRoute]
+  );
+
+  // Tapping a pin: accepted househelps get a route, others just get a zoom.
+  const openInfo = (helper) => {
+    setInfoHelper(helper);
+    const isAccepted = (requestData?.acceptedHelpers || []).some((a) => a.househelpId === helper.id);
+    if (isAccepted) {
+      showRouteTo(helper);
+    } else {
+      clearRoute();
+      const c = getCoords(helper);
+      if (c) cameraRef.current?.setCamera({ centerCoordinate: c, zoomLevel: 14.5, animationDuration: 500 });
+    }
+  };
+
+  // Find a househelp record (with photo and location) for someone who accepted the job.
+  const findHelper = useCallback(
+    (acceptedHelper) =>
+      househelps.find((h) => h.id === acceptedHelper.househelpId) ||
+      acceptedHelper.househelpdata ||
+      acceptedHelper,
+    [househelps]
+  );
 
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color={colors.primary} />
-        <Text style={styles.centerText}>Setting up the map…</Text>
+        <ActivityIndicator size="large" color={U.green} />
+        <Text style={styles.centerText}>Finding househelps near you…</Text>
       </View>
     );
   }
 
-  // Previously this screen spun forever when location was denied or no request existed.
   if (!location || !location.latitude) {
     return (
       <View style={styles.root}>
-        <Header2 />
         <View style={styles.center}>
-          <Ionicons name="location-outline" size={42} color={colors.muted} />
-          <Text style={[styles.centerText, { textAlign: 'center', paddingHorizontal: space.xl }]}>
+          <View style={styles.emptyIcon}>
+            <Ionicons name="location-outline" size={34} color={U.black} />
+          </View>
+          <Text style={styles.emptyTitle}>Map unavailable</Text>
+          <Text style={[styles.centerText, { textAlign: 'center', paddingHorizontal: 32 }]}>
             {problem || 'We could not get your location.'}
           </Text>
-          <Button title="Back" variant="secondary" onPress={() => navigation.goBack()} style={{ marginTop: space.lg, alignSelf: 'stretch', marginHorizontal: space.xl }} />
+          <TouchableOpacity
+            style={[styles.primaryBtn, { alignSelf: 'stretch', marginHorizontal: 24, marginTop: 24 }]}
+            onPress={() => navigation.goBack()}
+          >
+            <Text style={styles.primaryText}>Go back</Text>
+          </TouchableOpacity>
         </View>
         <Cmenu navigation={navigation} />
       </View>
@@ -165,123 +627,423 @@ const CMappage = ({ navigation }) => {
   }
 
   const accepted = requestData?.acceptedHelpers || [];
+  const nearbyCount = househelps.filter((h) => getCoords(h)).length;
+  const infoDistance = infoHelper ? formatDistance(distanceKm(myCoords, getCoords(infoHelper))) : null;
+  const infoIsAccepted = infoHelper ? accepted.some((a) => a.househelpId === infoHelper.id) : false;
+
+  // Only draw the route while its househelp is the one being viewed or selected.
+  const routeVisible =
+    !!route &&
+    (infoHelper?.id === route.helperId || selectedHelper?.househelpId === route.helperId);
+  const routeForSelected =
+    route && selectedHelper && route.helperId === selectedHelper.househelpId ? route : null;
 
   return (
     <View style={styles.root}>
-      <Header2 />
-      <MapView
-        provider={PROVIDER_GOOGLE}
-        style={{ flex: 1 }}
-        initialRegion={{
-          latitude: location.latitude,
-          longitude: location.longitude,
-          latitudeDelta: 0.05,
-          longitudeDelta: 0.05,
-        }}
+      <Mapbox.MapView
+        style={StyleSheet.absoluteFill}
+        styleURL={Mapbox.StyleURL.Light}
+        logoEnabled={false}
+        attributionEnabled
+        attributionPosition={{ top: insets.top + 8, left: 8 }}
+        scaleBarEnabled={false}
+        compassEnabled={false}
+        onPress={() => setInfoHelper(null)}
       >
-        <Marker coordinate={{ latitude: location.latitude, longitude: location.longitude }} title="My location" pinColor="green" />
+        <Mapbox.Camera
+          ref={cameraRef}
+          defaultSettings={{ zoomLevel: 13.5, centerCoordinate: [location.longitude, location.latitude] }}
+          animationMode="easeTo"
+        />
+
+        {/* Route from the househelp to the client */}
+        {routeVisible && route?.geometry ? (
+          <Mapbox.ShapeSource
+            id="routeSource"
+            shape={{ type: 'Feature', properties: {}, geometry: route.geometry }}
+          >
+            <Mapbox.LineLayer
+              id="routeCasing"
+              style={{ lineColor: '#FFFFFF', lineWidth: 9, lineCap: 'round', lineJoin: 'round' }}
+            />
+            <Mapbox.LineLayer
+              id="routeLine"
+              style={{
+                lineColor: U.blue,
+                lineWidth: 5,
+                lineCap: 'round',
+                lineJoin: 'round',
+                ...(route.approximate ? { lineDasharray: [2, 2] } : {}),
+              }}
+            />
+          </Mapbox.ShapeSource>
+        ) : null}
+
+        {/* Client location: the house-front photo */}
+        <Mapbox.MarkerView
+          id={housePhoto ? `me-${housePhoto.length}` : 'me'}
+          coordinate={[location.longitude, location.latitude]}
+          anchor={housePhoto ? { x: 0.5, y: 0.86 } : { x: 0.5, y: 0.5 }}
+        >
+          <MyLocationPin photo={housePhoto} />
+        </Mapbox.MarkerView>
 
         {househelps.map((helper, index) => {
-          try {
-            if (!helper.location) return null;
-            const loc = typeof helper.location === 'string' ? JSON.parse(helper.location) : helper.location;
-            if (!loc?.latitude || !loc?.longitude) return null;
-            const isSelected = selectedHelper?.househelpId === helper.id;
-            // The old marker showed 4 stars for everyone; stars now only appear for a real rating.
-            const rating = typeof helper.rating === 'number' ? helper.rating : null;
-            return (
-              <Marker
-                key={helper.id || index}
-                coordinate={{ latitude: parseFloat(loc.latitude), longitude: parseFloat(loc.longitude) }}
-                title={helper.name}
-                onPress={() =>
-                  setSelectedHelper({ househelpId: helper.id, househelpName: helper.name, househelpdata: helper })
-                }
-              >
-                <Animated.View style={{ transform: [{ scale: isSelected ? bounceValue : 1 }], alignItems: 'center' }}>
-                  <View style={styles.marker}>
-                    <FontAwesome name="user-circle" size={30} color={isSelected ? colors.primary : '#555'} />
-                    {rating !== null ? (
-                      <View style={{ flexDirection: 'row' }}>
-                        {[...Array(5)].map((_, i) => (
-                          <FontAwesome key={i} name={i < Math.round(rating) ? 'star' : 'star-o'} size={10} color="#f1c40f" />
-                        ))}
-                      </View>
-                    ) : null}
+          const c = getCoords(helper);
+          if (!c) return null;
+          const isSelected = selectedHelper?.househelpId === helper.id;
+          const isOpen = infoHelper?.id === helper.id;
+          const active = isSelected || isOpen;
+          const rating = typeof helper.rating === 'number' ? helper.rating : null;
+          return (
+            <Mapbox.MarkerView key={helper.id || index} id={String(helper.id || index)} coordinate={c}>
+              <TouchableOpacity activeOpacity={0.85} onPress={() => openInfo(helper)}>
+                <Animated.View style={{ alignItems: 'center', transform: [{ scale: isSelected ? bounceValue : 1 }] }}>
+                  <View style={[styles.pin, active && styles.pinActive]}>
+                    <Avatar helper={helper} size={active ? 40 : 36} active={active} />
                   </View>
+                  {active && helper.name ? (
+                    <View style={styles.pinLabel}>
+                      <Text style={styles.pinLabelText} numberOfLines={1}>
+                        {helper.name}
+                        {rating !== null ? `  ★ ${rating.toFixed(1)}` : ''}
+                      </Text>
+                    </View>
+                  ) : null}
                 </Animated.View>
-              </Marker>
-            );
-          } catch (e) {
-            return null;
-          }
+              </TouchableOpacity>
+            </Mapbox.MarkerView>
+          );
         })}
-      </MapView>
+      </Mapbox.MapView>
 
-      <View style={[styles.sheet, { paddingBottom: space.lg + insets.bottom }]}>
-        <View style={styles.handle} />
-        {accepted.length > 0 ? (
-          <View style={{ marginBottom: space.md }}>
-            <Text style={type.h2}>Househelps who accepted</Text>
-            {accepted.map((helper, idx) => {
-              const on = selectedHelper?.househelpId === helper.househelpId;
-              return (
-                <TouchableOpacity
-                  key={idx}
-                  onPress={() => setSelectedHelper(helper)}
-                  style={[styles.helperRow, on && styles.helperRowOn]}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name={on ? 'checkmark-circle' : 'person-circle-outline'} size={22} color={on ? colors.white : colors.primary} />
-                  <Text style={[styles.helperText, on && { color: colors.white }]}>{helper.househelpName}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        ) : (
-          <Text style={styles.hint}>
-            {selectedHelper ? `Selected: ${selectedHelper.househelpName}` : 'Tap a househelp on the map to select them.'}
-          </Text>
-        )}
-        <Button title="Confirm selected househelp" onPress={handleConfirm} disabled={!selectedHelper} />
-        <TouchableOpacity onPress={handleSendPushNotification} style={styles.alertBtn}>
-          <Text style={styles.alertText}>Alert nearby househelps</Text>
-        </TouchableOpacity>
+      {/* Floating controls */}
+      <TouchableOpacity
+        style={[styles.roundBtn, { top: insets.top + 12, left: 16 }]}
+        onPress={() => navigation.goBack()}
+        activeOpacity={0.85}
+      >
+        <Ionicons name="arrow-back" size={22} color={U.black} />
+      </TouchableOpacity>
+
+      <View style={[styles.topPill, { top: insets.top + 12 }]} pointerEvents="none">
+        <View style={styles.liveDot} />
+        <Text style={styles.topPillText}>
+          {nearbyCount > 0 ? `${nearbyCount} househelp${nearbyCount === 1 ? '' : 's'} nearby` : 'Looking for househelps'}
+        </Text>
       </View>
 
-      {/* The bottom sheet fills the bottom of this screen, so the menu button sits at the top. */}
-      <Cmenu navigation={navigation} fabStyle={{ top: insets.top + 76, right: 16 }} />
+      <TouchableOpacity
+        style={[styles.roundBtn, { bottom: sheetHeight + 14, right: 16 }]}
+        onPress={recenter}
+        activeOpacity={0.85}
+      >
+        <Ionicons name="locate" size={22} color={U.black} />
+      </TouchableOpacity>
+
+      {/* Bottom sheet */}
+      {infoHelper ? (
+        <View
+          style={[styles.sheet, { paddingBottom: 16 + insets.bottom }]}
+          onLayout={(e) => setSheetHeight(e.nativeEvent.layout.height)}
+        >
+          <View style={styles.handle} />
+          <TouchableOpacity style={styles.infoClose} onPress={() => setInfoHelper(null)} activeOpacity={0.7}>
+            <Ionicons name="close" size={20} color={U.black} />
+          </TouchableOpacity>
+
+          <View style={styles.rowTop}>
+            <Avatar helper={infoHelper} size={72} active style={{ marginRight: 14 }} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.title} numberOfLines={1}>{infoHelper.name || 'Househelp'}</Text>
+              {typeof infoHelper.rating === 'number' ? (
+                <View style={{ marginTop: 4 }}>
+                  <Stars rating={infoHelper.rating} size={13} />
+                </View>
+              ) : (
+                <Text style={styles.sub}>No rating yet</Text>
+              )}
+              {infoDistance ? <Text style={styles.sub}>{infoDistance}</Text> : null}
+            </View>
+          </View>
+
+          {/* Adjust these to match the field names in your Firestore "househelps" documents. */}
+          <View style={styles.chips}>
+            {infoHelper.lga ? <View style={styles.chip}><Text style={styles.chipText}>{infoHelper.lga}</Text></View> : null}
+            {infoHelper.gender ? <View style={styles.chip}><Text style={styles.chipText}>{infoHelper.gender}</Text></View> : null}
+            {infoHelper.age ? <View style={styles.chip}><Text style={styles.chipText}>{infoHelper.age} yrs</Text></View> : null}
+            {infoHelper.experience ? <View style={styles.chip}><Text style={styles.chipText}>{infoHelper.experience} experience</Text></View> : null}
+          </View>
+
+          {/* Distance, route and travel time for househelps who accepted the job */}
+          {infoIsAccepted ? <RouteSummary route={route} loading={routeLoading} /> : null}
+
+          <TouchableOpacity
+            style={styles.primaryBtn}
+            activeOpacity={0.85}
+            onPress={() => {
+              setSelectedHelper({
+                househelpId: infoHelper.id,
+                househelpName: infoHelper.name,
+                househelpdata: infoHelper,
+              });
+              setInfoHelper(null);
+            }}
+          >
+            <Text style={styles.primaryText}>Select {infoHelper.name ? infoHelper.name.split(' ')[0] : 'househelp'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.secondaryBtn}
+            activeOpacity={0.85}
+            onPress={() => handleNotifyOne(infoHelper)}
+            disabled={notifying}
+          >
+            <Text style={styles.secondaryText}>{notifying ? 'Sending…' : 'Send job alert'}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View
+          style={[styles.sheet, { paddingBottom: 16 + insets.bottom }]}
+          onLayout={(e) => setSheetHeight(e.nativeEvent.layout.height)}
+        >
+          <View style={styles.handle} />
+          {accepted.length > 0 ? (
+            <>
+              <Text style={styles.title}>Choose your househelp</Text>
+              <Text style={styles.sub}>{accepted.length} accepted your job</Text>
+              <ScrollView style={{ maxHeight: 190, marginTop: 8 }} showsVerticalScrollIndicator={false}>
+                {accepted.map((helper, idx) => {
+                  const on = selectedHelper?.househelpId === helper.househelpId;
+                  const full = findHelper(helper);
+                  const dist = formatDistance(distanceKm(myCoords, getCoords(full)));
+                  return (
+                    <TouchableOpacity
+                      key={helper.househelpId || idx}
+                      onPress={() => {
+                        setSelectedHelper(helper);
+                        showRouteTo({ ...full, id: full.id || helper.househelpId });
+                      }}
+                      style={[styles.helperRow, on && styles.helperRowOn]}
+                      activeOpacity={0.8}
+                    >
+                      <Avatar
+                        helper={{ ...full, name: helper.househelpName }}
+                        size={44}
+                        active={on}
+                        style={{ marginRight: 12 }}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.helperText} numberOfLines={1}>{helper.househelpName}</Text>
+                        {dist ? <Text style={styles.subSmall}>{dist}</Text> : null}
+                      </View>
+                      <Ionicons name={on ? 'radio-button-on' : 'radio-button-off'} size={22} color={on ? U.black : U.grey3} />
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {/* Distance, route and travel time for the selected househelp */}
+              {selectedHelper && (routeLoading || routeForSelected) ? (
+                <RouteSummary
+                  route={routeForSelected}
+                  loading={routeLoading}
+                  name={selectedHelper.househelpName?.split(' ')[0]}
+                />
+              ) : null}
+            </>
+          ) : (
+            <>
+              <Text style={styles.title}>
+                {selectedHelper ? selectedHelper.househelpName : 'Find a househelp'}
+              </Text>
+              <Text style={styles.sub}>
+                {selectedHelper ? 'Ready to confirm' : 'Tap a pin on the map to see who is nearby.'}
+              </Text>
+            </>
+          )}
+
+          <TouchableOpacity
+            style={[styles.primaryBtn, (!selectedHelper || confirming) && styles.btnDisabled, { marginTop: 16 }]}
+            onPress={handleConfirm}
+            disabled={!selectedHelper || confirming}
+            activeOpacity={0.85}
+          >
+            {confirming ? (
+              <ActivityIndicator color={U.white} />
+            ) : (
+              <Text style={[styles.primaryText, !selectedHelper && { color: U.muted }]}>Confirm househelp</Text>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => handleSendPushNotification()} activeOpacity={0.85}>
+            <Text style={styles.secondaryText}>Alert nearby househelps</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Menu button, top right so it stays clear of the bottom sheet. */}
+      <Cmenu navigation={navigation} fabStyle={{ top: insets.top + 12, right: 16 }} />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg },
-  centerText: { color: colors.muted, marginTop: space.md },
-  marker: { alignItems: 'center', backgroundColor: colors.white, padding: 5, borderRadius: radius.md, elevation: 3 },
-  sheet: {
-    backgroundColor: colors.white,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    padding: space.lg,
-    ...shadow,
+  root: { flex: 1, backgroundColor: U.white },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: U.white },
+  centerText: { color: U.muted, marginTop: 12, fontSize: 15 },
+  emptyIcon: { width: 72, height: 72, borderRadius: 36, backgroundColor: U.grey1, alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { fontSize: 22, fontWeight: '700', color: U.text, marginTop: 16 },
+
+  // Client location marker (pulsing dot)
+  meWrap: { width: 64, height: 64, alignItems: 'center', justifyContent: 'center' },
+  meHalo: { position: 'absolute', width: 64, height: 64, borderRadius: 32, backgroundColor: U.blue },
+  meRing: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: U.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 5,
   },
-  handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, marginBottom: space.md },
-  hint: { color: colors.muted, textAlign: 'center', marginBottom: space.md },
+  meCore: { width: 14, height: 14, borderRadius: 7, backgroundColor: U.blue },
+
+  // House-front pin
+  housePinWrap: { alignItems: 'center' },
+  housePhotoBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 14,
+    borderWidth: 3,
+    borderColor: U.white,
+    backgroundColor: U.grey2,
+    overflow: 'hidden',
+    ...lift,
+    elevation: 6,
+  },
+  housePhoto: { width: '100%', height: '100%' },
+  houseTail: {
+    width: 12,
+    height: 12,
+    backgroundColor: U.white,
+    transform: [{ rotate: '45deg' }],
+    marginTop: -7,
+  },
+
+  // Househelp pins (white ring around the photo)
+  pin: {
+    padding: 3,
+    borderRadius: 30,
+    backgroundColor: U.white,
+    borderWidth: 2,
+    borderColor: U.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...lift,
+    elevation: 5,
+  },
+  pinActive: { borderColor: U.black },
+  pinLabel: { marginTop: 6, backgroundColor: U.black, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, maxWidth: 160 },
+  pinLabelText: { color: U.white, fontSize: 11, fontWeight: '600' },
+
+  // Floating controls
+  roundBtn: {
+    position: 'absolute',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: U.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...lift,
+  },
+  topPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    backgroundColor: U.white,
+    flexDirection: 'row',
+    alignItems: 'center',
+    ...lift,
+  },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#05A357', marginRight: 8 },
+  topPillText: { fontSize: 14, fontWeight: '600', color: U.text },
+
+  // Bottom sheet
+  sheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: U.white,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    ...lift,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 16,
+  },
+  handle: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: U.grey3, marginBottom: 14 },
+  title: { fontSize: 22, fontWeight: '700', color: U.text },
+  sub: { fontSize: 14, color: U.muted, marginTop: 2 },
+  subSmall: { fontSize: 12, color: U.muted, marginTop: 1 },
+
   helperRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm,
-    padding: space.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.primarySoft,
-    marginTop: space.sm,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    marginTop: 8,
+    backgroundColor: U.grey1,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
   },
-  helperRowOn: { backgroundColor: colors.primary },
-  helperText: { fontSize: 15, fontWeight: '600', color: colors.text },
-  alertBtn: { padding: space.md, alignItems: 'center', marginTop: space.xs },
-  alertText: { color: colors.primary, fontWeight: '700' },
+  helperRowOn: { borderColor: U.black, backgroundColor: U.white },
+  helperText: { fontSize: 16, fontWeight: '600', color: U.text },
+
+  // Route summary
+  routeBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: U.grey1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 10,
+  },
+  routeText: { flex: 1, fontSize: 15, fontWeight: '600', color: U.text, marginLeft: 8 },
+
+  // Info sheet
+  infoClose: {
+    position: 'absolute',
+    top: 14,
+    right: 16,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: U.grey2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  rowTop: { flexDirection: 'row', alignItems: 'center', paddingRight: 40 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 14 },
+  chip: { backgroundColor: U.grey1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, marginRight: 8, marginBottom: 8 },
+  chipText: { fontSize: 13, fontWeight: '500', color: U.text },
+
+  // Buttons
+  primaryBtn: { height: 52, borderRadius: 12, backgroundColor: U.black, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
+  primaryText: { color: U.white, fontSize: 16, fontWeight: '700' },
+  btnDisabled: { backgroundColor: U.grey2 },
+  secondaryBtn: { height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginTop: 8, backgroundColor: U.grey1 },
+  secondaryText: { color: U.text, fontSize: 15, fontWeight: '600' },
 });
 
 export { CMappage };

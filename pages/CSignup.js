@@ -13,6 +13,9 @@ import { generateVerificationCode, sendVerificationEmail } from '../services/ver
 import { registerForPushNotificationsAsync, registerForFcmToken } from '../services/notifications';
 import { uploadPhoto, safeKey } from '../services/storage';
 import { uploadToCloudinary } from '../component/CLoudinary';
+import {
+  signInWithGoogle, createEmailAccount, currentUid, authErrorMessage, isGoogleConfigured,
+} from '../services/auth';
 
 const APARTMENT_SIZES = ['1 bedroom', '2 bedrooms', '3 bedrooms flat', '4 bedrooms flat'];
 const GENDERS = ['Male', 'Female'];
@@ -43,6 +46,27 @@ const CSignup = ({ navigation }) => {
   const [location, setLocation] = useState(null);
   const [locStatus, setLocStatus] = useState('loading'); // loading | ok | denied
   const [submitting, setSubmitting] = useState(false);
+  const [googleUid, setGoogleUid] = useState(null); // set when the user chose "Sign up with Google"
+
+  const continueWithGoogle = async () => {
+    try {
+      const result = await signInWithGoogle();
+      if (!result) return;
+      const { profile, user } = result;
+      setGoogleUid(user.uid);
+      setForm((f) => ({
+        ...f,
+        email: profile.email,
+        firstname: f.firstname || profile.firstname,
+        lastname: f.lastname || profile.lastname,
+        password: '',
+        Cpassword: '',
+      }));
+      setErrors((e) => ({ ...e, email: undefined, firstname: undefined, lastname: undefined }));
+    } catch (e) {
+      Alert.alert('Google sign-in', authErrorMessage(e));
+    }
+  };
 
   // Update one field and clear its error.
   const set = (key) => (value) => {
@@ -102,8 +126,10 @@ const CSignup = ({ navigation }) => {
     if (!f.lastname.trim()) e.lastname = 'Enter your last name.';
     if (!/^\+?\d{10,14}$/.test(f.phone.replace(/[\s-]/g, ''))) e.phone = 'Enter a valid phone number.';
     if (!/\S+@\S+\.\S+/.test(f.email.trim())) e.email = 'Enter a valid email address.';
-    if (f.password.length < 6) e.password = 'Use at least 6 characters.';
-    if (f.password !== f.Cpassword) e.Cpassword = 'Passwords do not match.';
+    if (!googleUid) {
+      if (f.password.length < 6) e.password = 'Use at least 6 characters.';
+      if (f.password !== f.Cpassword) e.Cpassword = 'Passwords do not match.';
+    }
     if (!f.address.trim()) e.address = 'Enter your street address.';
     if (!f.apartmentsize) e.apartmentsize = 'Choose your apartment size.';
     if (!f.gender) e.gender = 'Select your gender.';
@@ -133,12 +159,15 @@ const CSignup = ({ navigation }) => {
         return;
       }
 
-      const verificationCode = generateVerificationCode();
-      await sendVerificationEmail({
-        name: `${form.firstname.trim()} ${form.lastname.trim()}`,
-        code: verificationCode,
-        email,
-      });
+      // Google already verified this email, so no code is needed.
+      const verificationCode = googleUid ? '' : generateVerificationCode();
+      if (!googleUid) {
+        await sendVerificationEmail({
+          name: `${form.firstname.trim()} ${form.lastname.trim()}`,
+          code: verificationCode,
+          email,
+        });
+      }
 
       // Same shape the rest of the app already expects (Cpassword is no longer stored).
       const newData = {
@@ -156,7 +185,8 @@ const CSignup = ({ navigation }) => {
         verificationCode,
         gender: form.gender,
         apartmentsize: form.apartmentsize,
-        password: form.password,
+        password: googleUid ? null : form.password,
+        googleUid,
         expotoken: null,
         fcmtoken: null,
       };
@@ -182,18 +212,30 @@ const CSignup = ({ navigation }) => {
         totalSteps={2}
       />
 
+      {isGoogleConfigured() && !googleUid ? (
+        <Button title="Sign up with Google" variant="secondary" onPress={continueWithGoogle} />
+      ) : null}
+      {googleUid ? (
+        <View style={[styles.locRow, styles.locOk]}>
+          <Ionicons name="logo-google" size={18} color={colors.primary} />
+          <Text style={styles.locText}>Signed in with Google. No password needed.</Text>
+        </View>
+      ) : null}
+
       <Card title="About you" icon="person-outline">
         <Field label="First name" value={form.firstname} onChangeText={set('firstname')} error={errors.firstname} autoCapitalize="words" />
         <Field label="Last name" value={form.lastname} onChangeText={set('lastname')} error={errors.lastname} autoCapitalize="words" />
         <Field label="Phone number" value={form.phone} onChangeText={set('phone')} error={errors.phone} keyboardType="phone-pad" placeholder="08012345678" />
-        <Field label="Email" value={form.email} onChangeText={set('email')} error={errors.email} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />
+        <Field label="Email" value={form.email} onChangeText={set('email')} error={errors.email} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} editable={!googleUid} />
         <Select label="Gender" value={form.gender} onChange={set('gender')} items={GENDERS} placeholder="Select gender" error={errors.gender} />
       </Card>
 
-      <Card title="Password" icon="lock-closed-outline">
-        <Field label="Password" value={form.password} onChangeText={set('password')} error={errors.password} secure hint="At least 6 characters" autoCapitalize="none" />
-        <Field label="Confirm password" value={form.Cpassword} onChangeText={set('Cpassword')} error={errors.Cpassword} secure autoCapitalize="none" />
-      </Card>
+      {!googleUid ? (
+        <Card title="Password" icon="lock-closed-outline">
+          <Field label="Password" value={form.password} onChangeText={set('password')} error={errors.password} secure hint="At least 6 characters" autoCapitalize="none" />
+          <Field label="Confirm password" value={form.Cpassword} onChangeText={set('Cpassword')} error={errors.Cpassword} secure autoCapitalize="none" />
+        </Card>
+      ) : null}
 
       <Card title="Your home" icon="home-outline">
         <Field label="Street address" value={form.address} onChangeText={set('address')} error={errors.address} />
@@ -297,7 +339,7 @@ const withRetry = async (fn, retries = 3, delay = 2000) => {
 
  const handleConfirm = async () => {
   if (!data) return;
-  if (code.trim() !== data.verificationCode) {
+  if (!data.googleUid && code.trim() !== data.verificationCode) {
     setError('That code is not correct. Check your email and try again.');
     return;
   }
@@ -333,12 +375,28 @@ const withRetry = async (fn, retries = 3, delay = 2000) => {
       await AsyncStorage.setItem('data', JSON.stringify(next));
     }
 
-    // 3. Save account: use email as the doc ID so retries can't create duplicates
+    // 3. Firebase Auth account (Google users already have one)
+    step = 'auth';
+    let uid;
+    if (data.googleUid) {
+      uid = currentUid();
+      if (uid !== data.googleUid) {
+        Alert.alert('Google session expired', 'Please go back and tap "Sign up with Google" again.');
+        return;
+      }
+    } else {
+      uid = (await createEmailAccount(data.email, data.password)).uid;
+    }
+
+    // 4. Save account: use email as the doc ID so retries can't create duplicates
+    // The password is NOT stored in the database; Firebase Auth holds it.
     step = 'save';
-    const { uploaded: _drop, ...clean } = data;
+    const { uploaded: _drop, password: _pw, googleUid: _g, verificationCode: _vc, ...clean } = data;
     const record = {
       ...clean,
       ...uploaded,
+      uid,
+      authProvider: data.googleUid ? 'google' : 'password',
       expotoken,
       fcmtoken,
       createdAt: new Date().toISOString(),
@@ -356,6 +414,8 @@ const withRetry = async (fn, retries = 3, delay = 2000) => {
       'Could not finish signup',
       step === 'photos'
         ? 'Your photos are taking too long to upload. Your progress is saved, so tap Confirm again.'
+        : step === 'auth'
+        ? authErrorMessage(err)
         : 'Your connection seems weak. Tap Confirm again to continue where you left off.'
     );
   } finally {
@@ -393,13 +453,13 @@ const withRetry = async (fn, retries = 3, delay = 2000) => {
     <Screen>
       <ScreenHeader
         title="Verify your email"
-        subtitle={data ? `Enter the 6-digit code we sent to ${data.email}.` : 'Loading…'}
+        subtitle={data ? (data.googleUid ? `Ready to create your account for ${data.email}.` : `Enter the 6-digit code we sent to ${data.email}.`) : 'Loading…'}
         onBack={() => navigation.goBack()}
         step={2}
         totalSteps={2}
       />
       <Card>
-        <Field
+        {data?.googleUid ? null : <Field
           label="Verification code"
           value={code}
           onChangeText={(t) => {
@@ -412,9 +472,9 @@ const withRetry = async (fn, retries = 3, delay = 2000) => {
           error={error}
           textAlign="center"
           inputStyle={{ fontSize: 26, letterSpacing: 8, fontWeight: '700' }}
-        />
-        <Button title="Confirm and create account" onPress={handleConfirm} loading={loading} disabled={code.length < 6} />
-        <Button title="Resend code" variant="secondary" onPress={resend} loading={resending} />
+        />}
+        <Button title="Confirm and create account" onPress={handleConfirm} loading={loading} disabled={!data?.googleUid && code.length < 6} />
+        {data?.googleUid ? null : <Button title="Resend code" variant="secondary" onPress={resend} loading={resending} />}
       </Card>
     </Screen>
   );

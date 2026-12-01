@@ -5,7 +5,7 @@ import { Cmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import { Card, Field, Button, InfoRow } from '../../component/ui';
 import { colors, space, radius, type, shadow } from '../../component/theme';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useUser, useActions } from '../../store';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { storage, db } from '../../pages/firebase'; // native Firebase storage and db
 
@@ -16,26 +16,16 @@ const IMAGE_ACTIONS = [
 ];
 
 const Csettings = ({ navigation }) => {
-  const [user, setUser] = useState(null);
+  const user = useUser();
+  const { updateUser } = useActions();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [updatedUser, setUpdatedUser] = useState({});
 
+  // Seed the edit form once the saved user is available.
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const data = await AsyncStorage.getItem('clientdata');
-        if (data) {
-          const parsedData = JSON.parse(data);
-          setUser(parsedData);
-          setUpdatedUser(parsedData); // Initialize updatedUser state with fetched data
-        }
-      } catch (error) {
-        console.error('Error fetching client data: ', error);
-      }
-    };
-    fetchData();
-  }, []);
+    if (user) setUpdatedUser((prev) => (Object.keys(prev).length ? prev : user));
+  }, [user]);
 
   // Function to handle image selection
   const pickImage = (imageType) => {
@@ -70,10 +60,8 @@ const Csettings = ({ navigation }) => {
       });
 
       // Update user data locally and in AsyncStorage
-      const newUser = { ...user, [imageType]: downloadURL };
-      setUser(newUser);
       setUpdatedUser(prevUser => ({ ...prevUser, [imageType]: downloadURL }));
-      await AsyncStorage.setItem('clientdata', JSON.stringify(newUser));
+      await updateUser({ [imageType]: downloadURL });
 
       Alert.alert('Success', 'Image updated successfully!');
     } catch (error) {
@@ -98,8 +86,7 @@ const Csettings = ({ navigation }) => {
     try {
       await db.collection('clients').doc(user.id).update(updatedUser);
 
-      await AsyncStorage.setItem('clientdata', JSON.stringify(updatedUser));
-      setUser(updatedUser);
+      await updateUser(updatedUser);
       Alert.alert('Success', 'Profile updated successfully!');
     } catch (error) {
       console.error('Error updating profile: ', error);

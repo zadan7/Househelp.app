@@ -1,5 +1,21 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, Pressable, StyleSheet, ScrollView, ActivityIndicator, Alert, TouchableOpacity, KeyboardAvoidingView, Platform, TouchableWithoutFeedback, Keyboard, Modal } from 'react-native';
+import React, { useEffect, useState, useMemo } from 'react';
+import {
+  View,
+  Text,
+  Image,
+  Pressable,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
+  Alert,
+  TouchableOpacity,
+  KeyboardAvoidingView,
+  Platform,
+  TouchableWithoutFeedback,
+  Keyboard,
+  Modal,
+  BackHandler,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import { db } from '../../pages/firebase';
@@ -7,125 +23,187 @@ import { Cmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useKeepAwake } from 'expo-keep-awake';
-import { Card, Field, Button, InfoRow } from '../../component/ui';
-import { colors, space, radius, type, shadow } from '../../component/theme';
+import { Card, Field, Button } from '../../component/ui';
+import { colors, space, radius, type } from '../../component/theme';
 
 const docExists = (snap) => (typeof snap.exists === 'function' ? snap.exists() : !!snap.exists);
 
-// Star component for the rating system
+const NOTIFY_URL = 'https://househelp-app-h28t.vercel.app/sendNotificationToUser';
+const RATING_WORDS = ['Tap a star', 'Poor', 'Fair', 'Good', 'Very good', 'Excellent'];
+
+// Picture is saved as data.url (hosted) or data.uri (local file).
+const getPhoto = (h) => {
+  if (!h) return null;
+  const c = [h.data?.url, h.data?.uri, h.url, h.uri, h.photo?.url, h.photo?.uri, h.picture?.url, h.picture?.uri];
+  const found = c.find((x) => typeof x === 'string' && x.trim().length > 0);
+  return found ? found.trim() : null;
+};
+
+const initials = (name) =>
+  (name || 'H').trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase()).join('');
+
+const HelperAvatar = ({ helper, name, size = 64 }) => {
+  const uri = getPhoto(helper);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [uri]);
+  const base = { width: size, height: size, borderRadius: size / 2, borderWidth: 3, borderColor: colors.white };
+  if (uri && !failed) {
+    return <Image source={{ uri }} style={[base, { backgroundColor: colors.border }]} onError={() => setFailed(true)} />;
+  }
+  return (
+    <View style={[base, { backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }]}>
+      <Text style={{ fontSize: size * 0.34, fontWeight: '900', color: colors.primaryDark }}>{initials(name)}</Text>
+    </View>
+  );
+};
+
 const Star = ({ filled, onPress }) => (
-  <TouchableOpacity onPress={onPress} hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}>
-    <Ionicons name={filled ? 'star' : 'star-outline'} size={38} color={filled ? colors.accent : colors.border} style={styles.star} />
+  <TouchableOpacity onPress={onPress} activeOpacity={0.7} hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}>
+    <Ionicons
+      name={filled ? 'star' : 'star-outline'}
+      size={46}
+      color={filled ? '#F5B700' : colors.border}
+      style={styles.star}
+    />
   </TouchableOpacity>
 );
 
 const CStartJob = ({ navigation, route }) => {
-  useKeepAwake(); // Keep the screen on while this component is active
+  useKeepAwake();
   const { job } = route.params;
   const [jobData, setJobData] = useState(job);
   const [loading, setLoading] = useState(true);
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
-  const [isCompleted, setIsCompleted] = useState(false);
-  const [paymentEnabled, setPaymentEnabled] = useState(false); 
-  const [documentId, setDocumentId] = useState(null); 
+  const [documentId, setDocumentId] = useState(null);
   const [processingPayment, setProcessingPayment] = useState(false);
-  
-  // Webview Modal state keys
   const [showWebView, setShowWebView] = useState(false);
   const [checkoutHtml, setCheckoutHtml] = useState('');
 
-  const monnifyApiKey = "MK_TEST_TJDXJAS0YD";
-  const monnifyContractCode = "5732437028";
-  
+  const monnifyApiKey = 'MK_TEST_TJDXJAS0YD';
+  const monnifyContractCode = '5732437028';
+
   useEffect(() => {
-    const fetchDocumentId = async () => {
+    (async () => {
       try {
         const storedJobId = await AsyncStorage.getItem('jobId');
-        if (storedJobId) {
-          setDocumentId(storedJobId);
-        } else {
-          // No stored job id: fall back to the job passed in via route params.
-          setLoading(false);
-        }
-      } catch (error) {
+        if (storedJobId) setDocumentId(storedJobId);
+        else setLoading(false);
+      } catch (e) {
         setLoading(false);
       }
-    };
-
-    fetchDocumentId();
+    })();
   }, []);
 
   useEffect(() => {
     if (!documentId) return;
-
     const unsubscribe = db
       .collection('partimeRequest')
       .doc(documentId)
       .onSnapshot(
         (docSnap) => {
-          if (docExists(docSnap)) {
-            const data = docSnap.data();
-            setJobData(data);
-            setLoading(false);
-
-            if (data && Array.isArray(data.chores) && data.chores.length > 0) {
-              const allCompleted = data.chores.every((chore) => chore.completed);
-              setIsCompleted(allCompleted);
-            }
-          }
-        },
-        () => {
+          if (docExists(docSnap)) setJobData(docSnap.data());
           setLoading(false);
-        }
+        },
+        () => setLoading(false)
       );
-
     return () => unsubscribe();
   }, [documentId]);
 
-  const toggleChore = async (index) => {
-    if (!jobData || !documentId) return;
+  const chores = jobData?.chores || [];
+  const doneCount = chores.filter((c) => c.completed).length;
+  const total = chores.reduce((sum, c) => sum + Number(c.price || 0), 0);
+  const isCompleted = chores.length > 0 && doneCount === chores.length;
+  const alreadyPaid = jobData?.status === 'completed' || jobData?.isjobcompleted === true;
+  const progress = chores.length ? doneCount / chores.length : 0;
+  const paymentEnabled = rating > 0 && comment.trim() !== '';
 
-    const updatedChores = (jobData.chores || []).map((c) => ({ ...c }));
+  const notifyHousehelpOfEndRequest = async () => {
+    if (!documentId || !jobData) return;
 
-    if (updatedChores[index].completed) {
+    await db.collection('partimeRequest').doc(documentId).update({
+      endRequestedBy: 'client',
+      endRequestedAt: new Date().toISOString(),
+    }).catch(() => {});
+
+    const token = jobData.househelpdata?.fcmtoken;
+    if (!token) return;
+
+    fetch(NOTIFY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token,
+        title: 'Client wants to end the job process',
+        jobId: documentId,
+        body: `${jobData.clientName || 'The client'} wants to end the job process. Please check the app for next steps.`,
+      }),
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showWebView) {
+        setShowWebView(false);
+        setProcessingPayment(false);
+        return true;
+      }
+
+      Alert.alert(
+        'Close this page?',
+        'Do you want to close this page and end the job process?',
+        [
+          { text: 'Keep page', style: 'cancel' },
+          {
+            text: 'Close page',
+            style: 'destructive',
+            onPress: () => {
+              notifyHousehelpOfEndRequest();
+              navigation.goBack();
+            },
+          },
+        ],
+        { cancelable: false }
+      );
+      return true;
+    });
+
+    return () => subscription.remove();
+  }, [navigation, showWebView, documentId, jobData]);
+
+  const toggleChore = (index) => {
+    if (!jobData || !documentId || alreadyPaid) return;
+    if (chores[index].completed) {
       Alert.alert('Notice', 'This chore has already been completed.');
       return;
     }
-
-    updatedChores[index].completed = true;
-
-    // Instantly reflect state changes locally
-    try {
-      await db.collection('partimeRequest').doc(documentId).update({
-        chores: updatedChores,
-      });
-
-      setJobData((prevData) => ({
-        ...prevData,
-        chores: updatedChores,
-      }));
-    } catch (error) {
-      Alert.alert("Error", "Failed to update chore status.");
-    }
+    Alert.alert('Mark as done?', `Confirm that "${chores[index].chore}" has been finished.`, [
+      { text: 'Not yet', style: 'cancel' },
+      {
+        text: 'Yes, done',
+        onPress: async () => {
+          const updated = chores.map((c, i) => (i === index ? { ...c, completed: true } : { ...c }));
+          try {
+            await db.collection('partimeRequest').doc(documentId).update({ chores: updated });
+            setJobData((prev) => ({ ...prev, chores: updated }));
+          } catch (error) {
+            Alert.alert('Error', 'Failed to update chore status.');
+          }
+        },
+      },
+    ]);
   };
 
-  const handleRating = (stars) => {
-    setRating(stars);
-  };
-
-  // --- DATABASE UPDATE UTILITY & REDIRECT ---
   const finalizeJobAndPayment = async (reference, totalAmount) => {
     try {
-      const jobRef = db.collection('partimeRequest').doc(documentId);
-      await jobRef.update({
+      await db.collection('partimeRequest').doc(documentId).update({
         isjobcompleted: true,
         status: 'completed',
-        rating: rating,
-        comment: comment,
+        rating,
+        comment,
         completedAt: new Date().toISOString(),
         paymentRef: reference,
-        amountPaid: totalAmount
+        amountPaid: totalAmount,
       });
 
       await db.collection('transactions').add({
@@ -134,49 +212,39 @@ const CStartJob = ({ navigation, route }) => {
         title: 'Job Payment Settled',
         amount: totalAmount,
         date: new Date().toISOString(),
-        reference: reference,
-        details: `Paid to ${jobData.househelpName}`
+        reference,
+        details: `Paid to ${jobData.househelpName}`,
       });
 
       setProcessingPayment(false);
-
-      // Display dynamic confirmation notice and push the client back to their control center dashboard context
       Alert.alert(
-        'Payment Successful', 
+        'Payment Successful',
         `Your payment of ₦${Number(totalAmount).toLocaleString()} was processed securely. Thank you for your review!`,
-        [
-          { 
-            text: 'OK', 
-            onPress: () => navigation.navigate('cdashboard') 
-          }
-        ],
+        [{ text: 'OK', onPress: () => navigation.navigate('cdashboard') }],
         { cancelable: false }
       );
-
     } catch (dbError) {
       setProcessingPayment(false);
-      Alert.alert("Data Error", "Payment hit Monnify successfully but failed to update status locally.");
+      Alert.alert(
+        'Payment received',
+        `Your payment went through (ref: ${reference}) but we could not update the job. Please contact support with this reference.`
+      );
     }
   };
 
-  // --- MONNIFY WEBVIEW BOOTSTRAPPING ---
   const handlePayment = () => {
-    if (!jobData || !documentId) return;
-
-    const totalAmount = (jobData.chores || []).reduce((sum, chore) => sum + Number(chore.price || 0), 0);
-
-    if (totalAmount <= 0) {
-      Alert.alert("Error", "Invalid payment value configuration detected.");
+    if (!jobData || !documentId || alreadyPaid) return;
+    if (total <= 0) {
+      Alert.alert('Error', 'Invalid payment value configuration detected.');
       return;
     }
 
-    setProcessingPayment(true); // Lock the button to prevent double execution triggers
+    setProcessingPayment(true);
 
     const txRef = `JOB-${documentId}-${Date.now()}`;
-    // Values are embedded in an inline <script>, so serialise them safely (names may contain quotes).
     const js = (v) => JSON.stringify(String(v)).replace(/</g, '\\u003c');
-    const customerName = jobData.clientName || "Househelp Client";
-    const customerEmail = jobData.clientEmail || "client@househelp.ng";
+    const customerName = jobData.clientName || 'Househelp Client';
+    const customerEmail = jobData.clientEmail || 'client@househelp.ng';
     const paymentDesc = `Payment for job by ${jobData.househelpName || 'Provider'}`;
 
     const htmlContent = `
@@ -196,7 +264,7 @@ const CStartJob = ({ navigation, route }) => {
           <script type="text/javascript">
             document.addEventListener("DOMContentLoaded", function() {
               MonnifySDK.initialize({
-                amount: ${totalAmount},
+                amount: ${total},
                 currency: "NGN",
                 reference: ${js(txRef)},
                 customerName: ${js(customerName)},
@@ -222,37 +290,34 @@ const CStartJob = ({ navigation, route }) => {
     setShowWebView(true);
   };
 
-  // --- HANDLE WEBVIEW BRIDGE COMMUNICATOR ---
   const onWebViewMessage = (event) => {
     try {
       const response = JSON.parse(event.nativeEvent.data);
       setShowWebView(false);
 
-      if (response.status === 'SUCCESS' && response.data.transactionStatus === 'PAID') {
-        const paidAmount = response.data.amountPayable;
-        const finalRef = response.data.paymentReference;
-        finalizeJobAndPayment(finalRef, paidAmount);
-      } else {
+      const paid = response.status === 'SUCCESS' && response.data?.transactionStatus === 'PAID';
+      if (!paid) {
         setProcessingPayment(false);
-        Alert.alert('Payment Declined', 'The transaction was not authorized or cleared successfully.');
+        // Closing the checkout without paying is not an error worth shouting about.
+        if (response.status !== 'CANCELLED') {
+          Alert.alert('Payment Declined', 'The transaction was not authorized or cleared successfully.');
+        }
+        return;
       }
+
+      const paidAmount = Number(response.data.amountPayable);
+      // Sanity check: the amount charged must cover the job total.
+      if (!isNaN(paidAmount) && paidAmount < total) {
+        setProcessingPayment(false);
+        Alert.alert('Amount mismatch', 'The amount paid is less than the job total. Please contact support.');
+        return;
+      }
+      finalizeJobAndPayment(response.data.paymentReference, paidAmount || total);
     } catch (err) {
       setProcessingPayment(false);
       setShowWebView(false);
     }
   };
-
-  const enablePaymentButton = () => {
-    if (rating > 0 && comment.trim() !== '') {
-      setPaymentEnabled(true);
-    } else {
-      setPaymentEnabled(false);
-    }
-  };
-
-  useEffect(() => {
-    enablePaymentButton();
-  }, [rating, comment]);
 
   if (loading || !jobData) {
     return (
@@ -263,75 +328,85 @@ const CStartJob = ({ navigation, route }) => {
     );
   }
 
-  const chores = jobData.chores || [];
-  const doneCount = chores.filter((c) => c.completed).length;
-  const total = chores.reduce((sum, c) => sum + Number(c.price || 0), 0);
+  const heroTitle = alreadyPaid ? 'Job complete' : isCompleted ? 'All chores done!' : 'Job in progress';
+  const heroSub = alreadyPaid
+    ? 'Payment received. Thank you!'
+    : isCompleted
+    ? 'Rate the service below to pay.'
+    : 'Tap each chore once it is finished.';
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1 }}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
         <View style={styles.container}>
           <Header2 />
 
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-            <Card style={styles.statusCard}>
-              <View style={styles.statusIcon}>
-                <Ionicons name={isCompleted ? 'checkmark-done' : 'construct-outline'} size={28} color={colors.primary} />
-              </View>
-              <Text style={type.h2}>{isCompleted ? 'All chores done' : 'Job in progress'}</Text>
-              <Text style={styles.muted}>
-                {isCompleted
-                  ? 'Rate the service below to complete payment.'
-                  : `${doneCount} of ${chores.length} chores completed. Tap a chore once it is finished.`}
-              </Text>
-            </Card>
-
-            <Card title="Job details" icon="person-outline">
-              <View>
-                <InfoRow label="Client" value={jobData.clientName} />
-                <InfoRow label="Househelp" value={jobData.househelpName} />
-                <InfoRow label="Total" value={`₦${total.toLocaleString()}`} last />
-              </View>
-            </Card>
-
-            <Card title="Chores for job" icon="list-outline">
-              {chores.length === 0 ? (
-                <View style={styles.empty}>
-                  <Ionicons name="clipboard-outline" size={32} color={colors.muted} />
-                  <Text style={styles.muted}>No chores on this job yet.</Text>
+          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            {/* HERO */}
+            <View style={styles.hero}>
+              <View style={styles.heroTop}>
+                <HelperAvatar helper={jobData.househelpdata} name={jobData.househelpName} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.heroLabel}>YOUR HOUSEHELP</Text>
+                  <Text style={styles.heroName} numberOfLines={1}>{jobData.househelpName || 'Househelp'}</Text>
                 </View>
-              ) : null}
-              {chores.map((chore, index) => (
-                <Pressable
-                  key={index}
-                  style={[styles.choreItem, chore.completed ? styles.choreCompleted : styles.chorePending]}
-                  onPress={() => toggleChore(index)}
-                >
+                <View style={styles.heroBadge}>
                   <Ionicons
-                    name={chore.completed ? 'checkmark-circle' : 'ellipse-outline'}
-                    size={24}
-                    color={chore.completed ? colors.primary : colors.muted}
+                    name={alreadyPaid || isCompleted ? 'checkmark-done' : 'construct'}
+                    size={22}
+                    color={colors.primaryDark}
                   />
-                  <Text style={styles.choreText}>{chore.chore}</Text>
-                  <Text style={styles.chorePrice}>₦{Number(chore.price || 0).toLocaleString()}</Text>
-                </Pressable>
-              ))}
-            </Card>
+                </View>
+              </View>
 
-            {isCompleted && (
-              <Card title="Rate the service" icon="star-outline">
+              <Text style={styles.heroTitle}>{heroTitle}</Text>
+              <Text style={styles.heroSub}>{heroSub}</Text>
+
+              <View style={styles.progressTrack}>
+                <View style={[styles.progressFill, { width: `${Math.round((alreadyPaid ? 1 : progress) * 100)}%` }]} />
+              </View>
+              <View style={styles.heroBottom}>
+                <Text style={styles.heroStat}>{doneCount} of {chores.length} chores</Text>
+                <Text style={styles.heroTotal}>₦{total.toLocaleString()}</Text>
+              </View>
+            </View>
+
+            {/* CHORES */}
+            <Text style={styles.sectionTitle}>Chores</Text>
+            {chores.length === 0 ? (
+              <View style={styles.empty}>
+                <Ionicons name="clipboard-outline" size={36} color={colors.muted} />
+                <Text style={styles.muted}>No chores on this job yet.</Text>
+              </View>
+            ) : null}
+            {chores.map((chore, index) => (
+              <Pressable
+                key={index}
+                style={({ pressed }) => [
+                  styles.choreItem,
+                  chore.completed ? styles.choreCompleted : styles.chorePending,
+                  pressed && !chore.completed && { opacity: 0.8 },
+                ]}
+                onPress={() => toggleChore(index)}
+              >
+                <View style={[styles.checkCircle, chore.completed && styles.checkCircleOn]}>
+                  {chore.completed ? <Ionicons name="checkmark" size={20} color={colors.white} /> : null}
+                </View>
+                <Text style={[styles.choreText, chore.completed && styles.choreTextDone]}>{chore.chore}</Text>
+                <Text style={styles.chorePrice}>₦{Number(chore.price || 0).toLocaleString()}</Text>
+              </Pressable>
+            ))}
+
+            {/* RATING + PAYMENT */}
+            {isCompleted && !alreadyPaid ? (
+              <View style={styles.rateCard}>
+                <Text style={styles.rateTitle}>How was {jobData.househelpName?.split(' ')[0] || 'the service'}?</Text>
                 <View style={styles.starsContainer}>
                   {[1, 2, 3, 4, 5].map((star) => (
-                    <Star
-                      key={star}
-                      filled={star <= rating}
-                      onPress={() => handleRating(star)}
-                    />
+                    <Star key={star} filled={star <= rating} onPress={() => setRating(star)} />
                   ))}
                 </View>
+                <Text style={styles.ratingWord}>{RATING_WORDS[rating]}</Text>
 
                 <Field
                   placeholder="Leave a comment..."
@@ -339,22 +414,45 @@ const CStartJob = ({ navigation, route }) => {
                   onChangeText={setComment}
                   multiline
                   inputStyle={styles.commentBox}
-                  onEndEditing={enablePaymentButton}
                 />
 
-                {paymentEnabled && (
-                  <Button
-                    title="Process Payment"
-                    onPress={handlePayment}
-                    loading={processingPayment}
-                    disabled={processingPayment}
-                  />
-                )}
-              </Card>
-            )}
+                <TouchableOpacity
+                  style={[styles.payBtn, !paymentEnabled && styles.payBtnOff]}
+                  onPress={handlePayment}
+                  disabled={!paymentEnabled || processingPayment}
+                  activeOpacity={0.85}
+                >
+                  {processingPayment ? (
+                    <ActivityIndicator color={colors.white} />
+                  ) : (
+                    <>
+                      <Ionicons name="lock-closed" size={18} color={paymentEnabled ? colors.white : colors.muted} />
+                      <Text style={[styles.payText, !paymentEnabled && { color: colors.muted }]}>
+                        Pay ₦{total.toLocaleString()}
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+                {!paymentEnabled ? (
+                  <Text style={styles.hint}>Add a star rating and a comment to continue.</Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            {/* RECEIPT */}
+            {alreadyPaid ? (
+              <View style={styles.receipt}>
+                <Ionicons name="receipt-outline" size={26} color={colors.primaryDark} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.receiptTitle}>Paid ₦{Number(jobData.amountPaid || total).toLocaleString()}</Text>
+                  {jobData.paymentRef ? <Text style={styles.muted} numberOfLines={1}>Ref: {jobData.paymentRef}</Text> : null}
+                  {jobData.rating ? <Text style={styles.muted}>Your rating: {jobData.rating} / 5</Text> : null}
+                </View>
+              </View>
+            ) : null}
           </ScrollView>
 
-          {/* Checkout Sheet Modal overlay structure view */}
+          {/* Checkout */}
           <Modal visible={showWebView} animationType="slide" transparent={false}>
             <View style={{ flex: 1, paddingTop: Platform.OS === 'ios' ? 50 : 0, backgroundColor: colors.white }}>
               <View style={styles.webviewHeader}>
@@ -373,12 +471,10 @@ const CStartJob = ({ navigation, route }) => {
               <WebView
                 source={{ html: checkoutHtml }}
                 onMessage={onWebViewMessage}
-                javaScriptEnabled={true}
-                domStorageEnabled={true}
-                startInLoadingState={true}
-                renderLoading={() => (
-                  <ActivityIndicator size="large" color={colors.primary} style={StyleSheet.absoluteFill} />
-                )}
+                javaScriptEnabled
+                domStorageEnabled
+                startInLoadingState
+                renderLoading={() => <ActivityIndicator size="large" color={colors.primary} style={StyleSheet.absoluteFill} />}
               />
             </View>
           </Modal>
@@ -392,20 +488,81 @@ const CStartJob = ({ navigation, route }) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: space.lg, paddingBottom: 110 },
+  content: { padding: space.lg, paddingBottom: 120 },
   muted: { color: colors.muted, fontSize: 14, lineHeight: 20 },
-  statusCard: { alignItems: 'center' },
-  statusIcon: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
-  empty: { alignItems: 'center', gap: space.sm, paddingVertical: space.md },
-  choreItem: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52, padding: space.md, borderRadius: radius.md, borderWidth: 1.5 },
-  choreText: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
-  chorePrice: { fontSize: 14, fontWeight: '700', color: colors.text },
-  choreCompleted: { backgroundColor: colors.primarySoft, borderColor: colors.primarySoft },
-  chorePending: { backgroundColor: colors.white, borderColor: colors.border },
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bg, gap: space.md },
-  starsContainer: { flexDirection: 'row', justifyContent: 'center' },
-  star: { marginHorizontal: 4 },
-  commentBox: { minHeight: 80, textAlignVertical: 'top' },
+
+  // Hero
+  hero: {
+    backgroundColor: colors.primary,
+    borderRadius: 24,
+    padding: space.lg,
+    marginBottom: space.lg,
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  heroLabel: { color: 'rgba(255,255,255,0.75)', fontSize: 11, fontWeight: '800', letterSpacing: 1.2 },
+  heroName: { color: colors.white, fontSize: 20, fontWeight: '900', marginTop: 2 },
+  heroBadge: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center' },
+  heroTitle: { color: colors.white, fontSize: 28, fontWeight: '900', marginTop: space.lg },
+  heroSub: { color: 'rgba(255,255,255,0.85)', fontSize: 14, marginTop: 4 },
+  progressTrack: { height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.3)', marginTop: space.lg, overflow: 'hidden' },
+  progressFill: { height: 10, borderRadius: 5, backgroundColor: colors.white },
+  heroBottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: space.md },
+  heroStat: { color: 'rgba(255,255,255,0.9)', fontSize: 14, fontWeight: '700' },
+  heroTotal: { color: colors.white, fontSize: 26, fontWeight: '900' },
+
+  // Chores
+  sectionTitle: { fontSize: 20, fontWeight: '900', color: colors.text, marginBottom: space.sm },
+  empty: { alignItems: 'center', gap: space.sm, paddingVertical: space.lg },
+  choreItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    minHeight: 64,
+    padding: space.md,
+    borderRadius: 18,
+    borderWidth: 2,
+    marginBottom: space.sm,
+  },
+  choreCompleted: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+  chorePending: { backgroundColor: colors.white, borderColor: colors.border },
+  checkCircle: { width: 32, height: 32, borderRadius: 16, borderWidth: 2.5, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  checkCircleOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  choreText: { flex: 1, fontSize: 16, fontWeight: '800', color: colors.text },
+  choreTextDone: { color: colors.primaryDark },
+  chorePrice: { fontSize: 15, fontWeight: '900', color: colors.text },
+
+  // Rating + pay
+  rateCard: { backgroundColor: colors.white, borderRadius: 24, padding: space.lg, marginTop: space.md, borderWidth: 2, borderColor: colors.primary },
+  rateTitle: { fontSize: 22, fontWeight: '900', color: colors.text, textAlign: 'center' },
+  starsContainer: { flexDirection: 'row', justifyContent: 'center', marginTop: space.md },
+  star: { marginHorizontal: 2 },
+  ratingWord: { textAlign: 'center', fontSize: 15, fontWeight: '800', color: colors.primaryDark, marginTop: 4, marginBottom: space.md },
+  commentBox: { minHeight: 90, textAlignVertical: 'top' },
+  payBtn: {
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: space.md,
+  },
+  payBtnOff: { backgroundColor: colors.border },
+  payText: { color: colors.white, fontSize: 18, fontWeight: '900' },
+  hint: { textAlign: 'center', color: colors.muted, fontSize: 12, marginTop: space.sm },
+
+  // Receipt
+  receipt: { flexDirection: 'row', alignItems: 'center', gap: space.md, backgroundColor: colors.primarySoft, borderRadius: 20, padding: space.lg, marginTop: space.md },
+  receiptTitle: { fontSize: 18, fontWeight: '900', color: colors.primaryDark },
+
+  // Checkout modal
   webviewHeader: { minHeight: 52, backgroundColor: colors.white, borderBottomWidth: 1, borderBottomColor: colors.border, flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.lg, justifyContent: 'space-between' },
   closeBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48 },
   closeText: { color: colors.danger, fontSize: 15, fontWeight: '700' },

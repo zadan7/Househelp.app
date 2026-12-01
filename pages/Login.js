@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, Image, Alert, TouchableOpacity, StyleSheet } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { store } from '../store';
 import { Ionicons } from '@expo/vector-icons';
 import { Screen, Card, Field, Button } from '../component/ui';
 import { colors, space, radius, type, shadow } from '../component/theme';
+import firestore from '@react-native-firebase/firestore';
 import { db } from './firebase';
+import {
+  signInWithEmail, createEmailAccount, signInWithGoogle, signOut, currentUid,
+  authErrorMessage, isGoogleConfigured,
+} from '../services/auth';
 import { registerForPushNotificationsAsync, registerForFcmToken } from '../services/notifications';
 import logo from '../assets/Househelp.png';
 // import Footer from '../component/Footer';
@@ -15,18 +20,39 @@ import { Footer } from '../component/Footer';
 // and with a capital first letter (what phone keyboards often produced for older accounts).
 // Accounts stored with other capitalisation need a one-time migration that lowercases the
 // stored `email` field; new signups are already saved in lowercase.
-// NOTE: passwords are still compared as stored plaintext; that is only fully fixed by moving
-// to Firebase Auth (planned).
-async function findUser(collection, typedEmail, password) {
+async function findProfiles(collection, typedEmail) {
   const lower = typedEmail.toLowerCase();
   const capitalised = lower.charAt(0).toUpperCase() + lower.slice(1);
   const variants = Array.from(new Set([typedEmail, lower, capitalised]));
+  const found = [];
   for (const v of variants) {
     const snap = await db.collection(collection).where('email', '==', v).get();
-    const match = snap.docs.map((d) => ({ id: d.id, ...d.data() })).find((u) => u.password === password);
-    if (match) return match;
+    snap.docs.forEach((d) => found.push({ id: d.id, ...d.data() }));
   }
-  return null;
+  return found;
+}
+
+// Accounts created before Firebase Auth have the password stored in Firestore.
+// They can still log in once; we then move them to Firebase Auth and delete the stored password.
+const legacyMatch = async (collection, typedEmail, password) =>
+  (await findProfiles(collection, typedEmail)).find((u) => u.password && u.password === password) || null;
+
+async function migrateLegacy(matches, typedEmail, password) {
+  try {
+    const fbUser = await createEmailAccount(typedEmail, password);
+    await Promise.all(
+      matches.map(({ collection, user }) =>
+        db.collection(collection).doc(user.id).update({
+          uid: fbUser.uid,
+          password: firestore.FieldValue.delete(),
+        })
+      )
+    );
+    matches.forEach(({ user }) => { delete user.password; user.uid = fbUser.uid; });
+  } catch (e) {
+    // Not fatal: the user is still let in this time and migration is retried at next login.
+    console.log('Password migration skipped:', e?.code || e?.message);
+  }
 }
 
 function Login({ navigation }) {
@@ -46,15 +72,21 @@ function Login({ navigation }) {
     setLoading(true);
     try {
       const isClient = role === 'client';
-      const userData = { ...user, id: user.id };
+      const { password: _legacyPassword, ...safeUser } = user;
+      const userData = { ...safeUser, id: user.id };
 
       // Only overwrite saved push tokens when we actually have new ones.
       const tokens = {};
       if (expotoken) tokens.expotoken = expotoken;
       if (fcmtoken) tokens.fcmtoken = fcmtoken;
+      const uid = currentUid();
+      if (uid && user.uid !== uid) {
+        tokens.uid = uid;
+        userData.uid = uid;
+      }
 
       await Promise.all([
-        AsyncStorage.setItem(isClient ? 'clientdata' : 'househelpdata', JSON.stringify(userData)),
+        store.login(role, userData),
         Object.keys(tokens).length
           ? db.collection(isClient ? 'clients' : 'househelps').doc(user.id).update(tokens)
           : Promise.resolve(),
@@ -84,26 +116,80 @@ function Login({ navigation }) {
     setError('');
     setLoading(true);
     try {
-      const [hh, cl] = await Promise.all([
-        findUser('househelps', typed, password),
-        findUser('clients', typed, password),
-      ]);
-
-      if (hh && cl) {
-        setLoading(false);
-        Alert.alert('Which account?', 'This email has both a client and a househelp account.', [
-          { text: 'Client', onPress: () => enter('client', cl) },
-          { text: 'Househelp', onPress: () => enter('househelp', hh) },
+      let hh = null;
+      let cl = null;
+      try {
+        await signInWithEmail(typed, password);
+        [hh, cl] = await Promise.all([
+          findProfiles('househelps', typed).then((l) => l[0] || null),
+          findProfiles('clients', typed).then((l) => l[0] || null),
         ]);
-      } else if (cl) {
-        await enter('client', cl);
-      } else if (hh) {
-        await enter('househelp', hh);
-      } else {
-        setError('Incorrect email or password.');
+        if (!hh && !cl) {
+          await signOut();
+          setError('No Househelp profile is linked to this email.');
+          return;
+        }
+      } catch (authErr) {
+        if (authErr?.code === 'auth/network-request-failed') throw authErr;
+        // Not a Firebase Auth user (yet): check the old Firestore password, then migrate.
+        [hh, cl] = await Promise.all([
+          legacyMatch('househelps', typed, password),
+          legacyMatch('clients', typed, password),
+        ]);
+        if (!hh && !cl) {
+          setError('Incorrect email or password.');
+          return;
+        }
+        await migrateLegacy(
+          [hh && { collection: 'househelps', user: hh }, cl && { collection: 'clients', user: cl }].filter(Boolean),
+          typed,
+          password
+        );
       }
+      await chooseAndEnter(hh, cl);
     } catch (e) {
-      setError('Could not reach the server. Check your connection and try again.');
+      setError(authErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const chooseAndEnter = async (hh, cl) => {
+    if (hh && cl) {
+      setLoading(false);
+      Alert.alert('Which account?', 'This email has both a client and a househelp account.', [
+        { text: 'Client', onPress: () => enter('client', cl) },
+        { text: 'Househelp', onPress: () => enter('househelp', hh) },
+      ]);
+    } else if (cl) {
+      await enter('client', cl);
+    } else if (hh) {
+      await enter('househelp', hh);
+    }
+  };
+
+  const handleGoogle = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const result = await signInWithGoogle();
+      if (!result) return; // user closed the Google picker
+      const { email: gEmail } = result.profile;
+      const [hh, cl] = await Promise.all([
+        findProfiles('househelps', gEmail).then((l) => l[0] || null),
+        findProfiles('clients', gEmail).then((l) => l[0] || null),
+      ]);
+      if (!hh && !cl) {
+        await signOut();
+        Alert.alert('No account yet', `There is no Househelp account for ${gEmail}. Create one with Google?`, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Sign up', onPress: () => navigation.navigate('Signup') },
+        ]);
+        return;
+      }
+      await chooseAndEnter(hh, cl);
+    } catch (e) {
+      setError(authErrorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -152,6 +238,9 @@ function Login({ navigation }) {
           </View>
         ) : null}
         <Button title="Log in" onPress={handleLogin} loading={loading} />
+        {isGoogleConfigured() ? (
+          <Button title="Continue with Google" variant="secondary" onPress={handleGoogle} disabled={loading} />
+        ) : null}
       </Card>
 
       <TouchableOpacity onPress={() => navigation.navigate('Signup')} style={styles.linkRow}>

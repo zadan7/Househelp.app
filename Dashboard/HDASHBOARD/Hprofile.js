@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, ScrollView, Image, ActivityIndicator, StyleSheet } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useUser, useIsHydrated } from '../../store';
 import { Hmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import { Card, InfoRow } from '../../component/ui';
@@ -8,16 +8,9 @@ import { colors, space, radius, type, shadow } from '../../component/theme';
 import { db } from '../../pages/firebase';
 
 const Hprofile = ({ navigation }) => {
-  const [househelp, setHousehelp] = useState(null);
+  const househelp = useUser();
+  const loaded = useIsHydrated();
   const [guarantor, setGuarantor] = useState(null);
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    AsyncStorage.getItem('househelpdata')
-      .then((raw) => raw && setHousehelp(JSON.parse(raw)))
-      .catch(() => {})
-      .finally(() => setLoaded(true));
-  }, []);
 
   // The old version downloaded EVERY guarantor (including NIN numbers) to this phone and
   // filtered locally. This asks the database for only the guarantor with this househelp's code.

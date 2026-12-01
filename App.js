@@ -39,6 +39,8 @@ import { Hprofile } from './Dashboard/HDASHBOARD/Hprofile';
 import { HappliedJobs } from './Dashboard/HDASHBOARD/HappliedJobs';
 import { Hwallet } from './wallets/Hwallet';
 import { Cwallet } from './wallets/Cwallet';
+import notifee, { AndroidImportance, EventType } from '@notifee/react-native';
+import { store } from './store';
 
 // --- APP CONFIG ---
 import { name as appName } from './app.json';
@@ -72,6 +74,20 @@ const navigateFromNotification = (remoteMessage, contextMessage) => {
     }
   }
 };
+// Creates the channel the server points at (channelId: 'jobs')
+async function setupNotifications() {
+  await notifee.requestPermission(); // needed on Android 13+ and iOS
+  await notifee.createChannel({
+    id: 'jobs',
+    name: 'Job alerts',
+    importance: AndroidImportance.HIGH,
+    sound: 'default',
+    vibration: true,
+  });
+}
+
+// Required by Notifee when a notification is pressed in the background (no-op is fine)
+notifee.onBackgroundEvent(async () => {});
 
 const MyStack = () => {
   return (
@@ -119,38 +135,51 @@ const MyStack = () => {
 };
 
 export default function App() {
-  useEffect(() => {
-    // SCENARIO A: Foreground message handler
-    const unsubscribeForeground = messaging().onMessage(async remoteMessage => {
-      Alert.alert(
-        remoteMessage.notification?.title || 'Notification', 
-        remoteMessage.notification?.body || 'New message received',
-        [
-          { text: 'Ignore', style: 'cancel' },
-          { text: 'Open Details', onPress: () => navigateFromNotification(remoteMessage, "Foreground Click") }
-        ]
-      );
+useEffect(() => {
+  store.hydrate(); // restore the saved session into the global store
+  setupNotifications();
+
+  // FOREGROUND: show a real notification (with sound) instead of an Alert
+  const unsubscribeForeground = messaging().onMessage(async remoteMessage => {
+    await notifee.displayNotification({
+      title: remoteMessage.notification?.title || 'Notification',
+      body: remoteMessage.notification?.body || 'New message received',
+      data: remoteMessage.data,
+      android: {
+        channelId: 'jobs',
+        importance: AndroidImportance.HIGH,
+        sound: 'default',
+        pressAction: { id: 'default' },
+      },
+      ios: { sound: 'default' },
+    });
+  });
+
+  // Tap on a notification that Notifee displayed while the app was open
+  const unsubscribeNotifee = notifee.onForegroundEvent(({ type, detail }) => {
+    if (type === EventType.PRESS) {
+      navigateFromNotification({ data: detail.notification?.data }, 'Foreground Notifee Press');
+    }
+  });
+
+  // BACKGROUND: app minimized, system tray notification tapped
+  const unsubscribeBackgroundClick = messaging().onNotificationOpenedApp(remoteMessage => {
+    navigateFromNotification(remoteMessage, 'Background Notification Click');
+  });
+
+  // KILLED: app launched by tapping a notification
+  messaging()
+    .getInitialNotification()
+    .then(remoteMessage => {
+      if (remoteMessage) navigateFromNotification(remoteMessage, 'Killed App Launch Click');
     });
 
-    // FIXED: SCENARIO B: Background Click Handler (App minimized in notification tray)
-    const unsubscribeBackgroundClick = messaging().onNotificationOpenedApp(remoteMessage => {
-      navigateFromNotification(remoteMessage, "Background Notification Click");
-    });
-
-    // FIXED: SCENARIO C: Killed State Handler (App was completely closed out of RAM memory)
-    messaging()
-      .getInitialNotification()
-      .then(remoteMessage => {
-        if (remoteMessage) {
-          navigateFromNotification(remoteMessage, "Killed App Launch Click");
-        }
-      });
-
-    return () => {
-      unsubscribeForeground();
-      unsubscribeBackgroundClick();
-    };
-  }, []);
+  return () => {
+    unsubscribeForeground();
+    unsubscribeNotifee();
+    unsubscribeBackgroundClick();
+  };
+}, []);
 
   return (
     // FIXED: Attached the navigation reference link pointer onto the main layout shell boundary container

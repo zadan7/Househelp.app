@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { View, Text, ScrollView, Alert, StyleSheet } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useUser } from '../store';
 import { Cmenu } from '../component/Menu';
 import { Hero, Tile } from '../component/ui';
 import { Footer } from '../component/Footer';
@@ -32,13 +32,7 @@ const greeting = () => {
 
 const ClientDashboard = ({ navigation }) => {
   const insets = useSafeAreaInsets();
-  const [user, setUser] = useState(null);
-
-  useEffect(() => {
-    AsyncStorage.getItem('clientdata')
-      .then((raw) => raw && setUser(JSON.parse(raw)))
-      .catch(() => {});
-  }, []);
+  const user = useUser();
 
   const open = (t) => {
     if (t.soon) {

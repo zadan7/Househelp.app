@@ -8,7 +8,9 @@ HousehelpBackend/.env/
 HousehelpBackend/househelporg.json/
 HousehelpBackend/househelporg5.json/
 .env/
-
+.env
+.env.*
+!.env.example
 
 
 # Expo
@@ -41,3 +43,9 @@ yarn-error.*
 
 # typescript
 *.tsbuildinfo
+credentials.json
+key.ssh*
+ssh
+ssh.pub
+google-services*.json
+*.swp
