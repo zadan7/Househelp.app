@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { db } from '../../pages/firebase';
+import { authFetch } from '../../services/authFetch';
 
 import { Header2 } from '../../component/Header';
 import { Cmenu } from '../../component/Menu';
@@ -168,7 +169,7 @@ const RequestConfirmation = ({ navigation }) => {
 
               const token = job.househelpdata?.fcmtoken;
               if (token) {
-                fetch(NOTIFY_URL, {
+                authFetch(NOTIFY_URL, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({

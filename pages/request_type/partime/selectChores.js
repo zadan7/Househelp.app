@@ -41,10 +41,8 @@ function SelectChores({ navigation }) {
   const submit = async () => {
     if (selected.length === 0) return Alert.alert('Select chores', 'Please select at least one chore.');
     if (!user) {
-      return Alert.alert('Please log in', 'Log in to send your request.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Log in', onPress: () => navigation.navigate('login') },
-      ]);
+      // Guests can order without an account: collect contact details, then submit.
+      return navigation.navigate('Partdetails', { chores: selected, total, apartment });
     }
     setLoading(true);
     try {

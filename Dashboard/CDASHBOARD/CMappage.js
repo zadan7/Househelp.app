@@ -18,6 +18,7 @@ import { FontAwesome, Ionicons } from '@expo/vector-icons';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { db } from '../../pages/firebase';
+import { authFetch } from '../../services/authFetch';
 import { Cmenu } from '../../component/Menu';
 
 // In Expo, only variables that start with EXPO_PUBLIC_ are available inside the app.
@@ -418,7 +419,7 @@ const CMappage = ({ navigation }) => {
       );
       const results = await Promise.allSettled(
         targets.map((h) =>
-          fetch(NOTIFY_URL, {
+          authFetch(NOTIFY_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(buildNotificationPayload(h.fcmtoken)),
@@ -441,7 +442,7 @@ const CMappage = ({ navigation }) => {
     }
     try {
       setNotifying(true);
-      const res = await fetch(NOTIFY_URL, {
+      const res = await authFetch(NOTIFY_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildNotificationPayload(helper.fcmtoken)),

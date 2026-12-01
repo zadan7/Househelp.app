@@ -5,6 +5,30 @@ import cors from 'cors';
 const app = express();
 
 app.use(cors());
+
+// Only signed-in app users (Firebase ID token) may trigger notifications.
+const requireUser = async (req, res, next) => {
+  const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
+  if (!m) return res.status(401).json({ message: 'Login required.' });
+  try {
+    req.user = await admin.auth().verifyIdToken(m[1]);
+    next();
+  } catch (e) {
+    res.status(401).json({ message: 'Invalid or expired login.' });
+  }
+};
+
+// Proxy for the Flutterwave bank list so the secret key stays on the server.
+app.get('/banks', async (req, res) => {
+  try {
+    const r = await fetch('https://api.flutterwave.com/v3/banks/NG', {
+      headers: { Authorization: `Bearer ${process.env.FLW_SECRET_KEY}` },
+    });
+    res.status(r.status).json(await r.json());
+  } catch (e) {
+    res.status(502).json({ status: 'error' });
+  }
+});
 app.use(express.json());
 
 // Initialize the Admin SDK
@@ -27,7 +51,7 @@ const MONNIFY_CONTRACT_CODE = process.env.MONNIFY_CONTRACT_CODE;
 // --- NOTIFICATION UTILITIES ---
 const fcmTokens = {};
 
-app.post('/registerFCMToken', (req, res) => {
+app.post('/registerFCMToken', requireUser, (req, res) => {
   const { userId, fcmToken } = req.body;
   if (!userId || !fcmToken) {
     return res.status(400).json({ message: 'userId and fcmToken are required.' });
@@ -36,7 +60,7 @@ app.post('/registerFCMToken', (req, res) => {
   res.status(200).json({ message: 'FCM Token registered successfully.' });
 });
 
-app.post('/sendNotificationToUser', async (req, res) => {
+app.post('/sendNotificationToUser', requireUser, async (req, res) => {
   const { userId, title, body, token } = req.body;
   // The app sends jobId; accept both spellings
   const jobId = req.body.jobId || req.body.jobid;

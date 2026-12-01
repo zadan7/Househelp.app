@@ -10,14 +10,10 @@ const BankPicker = ({ onBankSelect }) => {
 
    const fetchBanks = async () => {
     try {
-      // Flutterwave API to get Nigerian banks
-      const response = await fetch('https://api.flutterwave.com/v3/banks/NG', {
-        headers: {
-          Authorization: `Bearer FLWSECK_TEST-450e87bd5ed43bc7de04ad17f8c42cd3-X`, // Use your Secret Key here
-        },
-      }); 
+      // The Flutterwave secret key lives on the backend; the app must never contain it.
+      const response = await fetch('https://househelp-app-h28t.vercel.app/banks');
       const json = await response.json();
-      if (json.status === 'success') {
+      if (json.status === 'success' && Array.isArray(json.data)) {
         // Sort banks alphabetically by name
         const sortedBanks = json.data.sort((a, b) => a.name.localeCompare(b.name));
         setBanks(sortedBanks);

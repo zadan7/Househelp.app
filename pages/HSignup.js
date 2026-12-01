@@ -647,6 +647,8 @@ async function registerForPushNotificationsAsync() {
         } else {
           uid = (await createEmailAccount(data.email, data.password)).uid;
         }
+        // The account exists now, so stop keeping the plaintext password on the device.
+        AsyncStorage.removeItem('password').catch(() => {});
       } catch (authError) {
         setIsLoading(false);
         Alert.alert("Could not create your account", authErrorMessage(authError));

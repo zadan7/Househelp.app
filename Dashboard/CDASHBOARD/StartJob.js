@@ -19,6 +19,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
 import { db } from '../../pages/firebase';
+import { authFetch } from '../../services/authFetch';
 import { Cmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -129,7 +130,7 @@ const CStartJob = ({ navigation, route }) => {
     const token = jobData.househelpdata?.fcmtoken;
     if (!token) return;
 
-    fetch(NOTIFY_URL, {
+    authFetch(NOTIFY_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

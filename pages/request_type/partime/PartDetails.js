@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { Alert } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Screen, ScreenHeader, Card, Field, Button } from '../../../component/ui';
+import { db, auth } from '../../firebase';
 import NigerianStateAndLGASelector from '../../../component/NigerianStateAndLGASelector';
 
-function PartDetails({ navigation }) {
+function PartDetails({ navigation, route }) {
+  const { chores = [], total = 0, apartment = '' } = route?.params || {};
+  const [loading, setLoading] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
@@ -26,21 +28,46 @@ function PartDetails({ navigation }) {
   };
 
   const done = async () => {
-    if (!validate()) return Alert.alert('Check your details', 'Please correct the highlighted fields.');
-    try {
-      await AsyncStorage.multiSet([
-        ['name', name.trim()],
-        ['phone', phone.trim()],
-        ['address', address.trim()],
-        ['email', email.trim()],
-        ['state', state || ''],
-        ['lga', LGA || ''],
+    if (loading) return;
+    if (!chores.length) {
+      return Alert.alert('No chores selected', 'Please choose your chores first.', [
+        { text: 'OK', onPress: () => navigation.navigate('partime') },
       ]);
-      // The old code navigated to 'mappage', which is not a registered route (crash).
-      // Requests need an account, so continue to login.
-      navigation.navigate('login');
+    }
+    if (!validate()) return Alert.alert('Check your details', 'Please correct the highlighted fields.');
+    if (!state || !LGA) return Alert.alert('Location needed', 'Please select your state and LGA.');
+    setLoading(true);
+    try {
+      // Anonymous sign-in gives the guest a real uid so the request can be tied to them
+      // (enable Anonymous in Firebase console > Authentication). Ordering still works if it fails.
+      let uid = null;
+      try {
+        uid = auth.currentUser?.uid || (await auth.signInAnonymously()).user.uid;
+      } catch (e) {}
+      await db.collection('requests').add({
+        clientId: uid,
+        isGuest: true,
+        clientName: name.trim(),
+        phone: phone.trim(),
+        email: email.trim().toLowerCase(),
+        address: address.trim(),
+        state,
+        lga: LGA,
+        apartmentType: apartment,
+        location: null,
+        requestType: 'Part-time',
+        chores,
+        totalCost: chores.reduce((s, c) => s + (Number(c.price) || 0), 0),
+        createdAt: new Date(),
+        status: 'pending',
+      });
+      Alert.alert('Request sent', 'We have received your request and will contact you shortly.', [
+        { text: 'OK', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Home' }] }) },
+      ]);
     } catch (e) {
-      Alert.alert('Error', 'Could not save your details. Please try again.');
+      Alert.alert('Error', 'Could not send your request. Check your connection and try again.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -54,7 +81,7 @@ function PartDetails({ navigation }) {
         <Field label="Address" value={address} onChangeText={(t) => { setAddress(t); clear('address'); }} error={errors.address} />
         <Field label="Email" value={email} onChangeText={(t) => { setEmail(t); clear('email'); }} error={errors.email} keyboardType="email-address" autoCapitalize="none" />
       </Card>
-      <Button title="Done" onPress={done} />
+      <Button title="Send request" onPress={done} loading={loading} disabled={loading} />
     </Screen>
   );
 }
