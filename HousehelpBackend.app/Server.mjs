@@ -105,7 +105,7 @@ async function sendNotification(token, title, body, userId, jobId) {
     android: {
       priority: 'high',
       notification: {
-        channelId: 'jobs', // must match the channel created in the app
+        channelId: 'jobs_v2', // must match JOBS_CHANNEL in App.js
         sound: 'default',
         defaultSound: true,
         defaultVibrateTimings: true,

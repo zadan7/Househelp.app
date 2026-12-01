@@ -39,7 +39,7 @@ import { Hprofile } from './Dashboard/HDASHBOARD/Hprofile';
 import { HappliedJobs } from './Dashboard/HDASHBOARD/HappliedJobs';
 import { Hwallet } from './wallets/Hwallet';
 import { Cwallet } from './wallets/Cwallet';
-import notifee, { AndroidImportance, EventType } from '@notifee/react-native';
+import notifee, { AndroidImportance, AndroidVisibility, EventType } from '@notifee/react-native';
 import { store } from './store';
 
 // --- APP CONFIG ---
@@ -74,15 +74,23 @@ const navigateFromNotification = (remoteMessage, contextMessage) => {
     }
   }
 };
-// Creates the channel the server points at (channelId: 'jobs')
+const JOBS_CHANNEL = 'jobs_v2';
+// Creates the channel the server points at
 async function setupNotifications() {
   await notifee.requestPermission(); // needed on Android 13+ and iOS
+  // Android freezes a channel's sound/vibration once it exists, so changes need a NEW id.
+  // Keep this id in sync with channelId in HousehelpBackend.app/Server.mjs.
+  await notifee.deleteChannel('jobs').catch(() => {});
   await notifee.createChannel({
-    id: 'jobs',
+    id: JOBS_CHANNEL,
     name: 'Job alerts',
     importance: AndroidImportance.HIGH,
     sound: 'default',
     vibration: true,
+    vibrationPattern: [300, 500, 300, 500],
+    lights: true,
+    visibility: AndroidVisibility.PUBLIC,
+    bypassDnd: false,
   });
 }
 
@@ -146,8 +154,9 @@ useEffect(() => {
       body: remoteMessage.notification?.body || 'New message received',
       data: remoteMessage.data,
       android: {
-        channelId: 'jobs',
+        channelId: JOBS_CHANNEL,
         importance: AndroidImportance.HIGH,
+        vibrationPattern: [300, 500, 300, 500],
         sound: 'default',
         pressAction: { id: 'default' },
       },
