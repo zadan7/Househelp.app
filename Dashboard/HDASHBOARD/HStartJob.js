@@ -24,6 +24,7 @@ const HStartJob = ({ navigation, route }) => {
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const leftRef = React.useRef(false);
 
   // Fixed: this screen used to load whichever job id was last stored on the phone, so a househelp
   // who had applied to several jobs could be shown the wrong one. The job it was opened for wins;
@@ -42,7 +43,17 @@ const HStartJob = ({ navigation, route }) => {
       .doc(documentId)
       .onSnapshot(
         (snap) => {
-          if (snap.exists) setJobData({ id: snap.id, ...snap.data() });
+          if (snap.exists) {
+            const next = { id: snap.id, ...snap.data() };
+            setJobData(next);
+            // The client cancelled while the househelp was on this screen.
+            if (next.status === 'cancelled' && !leftRef.current) {
+              leftRef.current = true;
+              Alert.alert('Job cancelled', 'The client cancelled this job.', [
+                { text: 'OK', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'hdashboard' }] }) },
+              ], { cancelable: false });
+            }
+          }
           setLoading(false);
         },
         () => setLoading(false)

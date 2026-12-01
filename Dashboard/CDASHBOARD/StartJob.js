@@ -77,6 +77,7 @@ const CStartJob = ({ navigation, route }) => {
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
   const [documentId, setDocumentId] = useState(null);
+  const cancelledRef = React.useRef(false);
   const [processingPayment, setProcessingPayment] = useState(false);
   const [showWebView, setShowWebView] = useState(false);
   const [checkoutHtml, setCheckoutHtml] = useState('');
@@ -103,7 +104,16 @@ const CStartJob = ({ navigation, route }) => {
       .doc(documentId)
       .onSnapshot(
         (docSnap) => {
-          if (docExists(docSnap)) setJobData(docSnap.data());
+          if (docExists(docSnap)) {
+            const next = docSnap.data();
+            setJobData(next);
+            if (next.status === 'cancelled' && !cancelledRef.current) {
+              cancelledRef.current = true;
+              Alert.alert('Job cancelled', 'This job was cancelled.', [
+                { text: 'OK', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'cdashboard' }] }) },
+              ], { cancelable: false });
+            }
+          }
           setLoading(false);
         },
         () => setLoading(false)
@@ -235,6 +245,10 @@ const CStartJob = ({ navigation, route }) => {
 
   const handlePayment = () => {
     if (!jobData || !documentId || alreadyPaid) return;
+    if (jobData.status !== 'in-progress') {
+      Alert.alert('Cannot pay yet', 'This job is not in progress, so it cannot be paid.');
+      return;
+    }
     if (total <= 0) {
       Alert.alert('Error', 'Invalid payment value configuration detected.');
       return;

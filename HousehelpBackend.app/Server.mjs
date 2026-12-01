@@ -23,7 +23,7 @@ const requireUser = async (req, res, next) => {
     const jobId = req.body?.jobId || req.body?.jobid;
     if (jobId) {
       const snap = await admin.firestore().collection('partimeRequest').doc(String(jobId)).get();
-      if (snap.exists && ['pending', 'accepted', 'confirmed', 'completed', 'cancelled'].includes(snap.data().status)) {
+      if (snap.exists && ['pending', 'accepted', 'confirmed', 'in-progress', 'completed', 'cancelled'].includes(snap.data().status)) {
         return next();
       }
     }
@@ -76,7 +76,7 @@ app.post('/registerFCMToken', requireUser, (req, res) => {
 });
 
 app.post('/sendNotificationToUser', requireUser, async (req, res) => {
-  const { userId, title, body, token } = req.body;
+  const { userId, title, body, token, screen } = req.body;
   // The app sends jobId; accept both spellings
   const jobId = req.body.jobId || req.body.jobid;
 
@@ -84,7 +84,7 @@ app.post('/sendNotificationToUser', requireUser, async (req, res) => {
     return res.status(400).json({ message: 'No FCM token provided.' });
   }
 
-  const result = await sendNotification(token, title, body, userId, jobId);
+  const result = await sendNotification(token, title, body, userId, jobId, screen);
 
   if (result.success) {
     res.status(200).json({ message: 'Notification sent!', messageId: result.messageId });
@@ -93,12 +93,12 @@ app.post('/sendNotificationToUser', requireUser, async (req, res) => {
   }
 });
 
-async function sendNotification(token, title, body, userId, jobId) {
+async function sendNotification(token, title, body, userId, jobId, screen) {
   const message = {
     token,
     notification: { title, body },
     data: {
-      screen: 'hpartime',
+      screen: ['hpartime', 'hcurrentjob', 'requestconfirmation', 'arriving'].includes(screen) ? screen : 'hpartime',
       userId: String(userId || ''),
       jobId: String(jobId || ''),
     },

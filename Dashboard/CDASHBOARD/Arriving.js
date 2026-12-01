@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Image, Ref
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db } from '../../pages/firebase';
+import { startJob, restartJob, ageMs, LIMITS, FlowError } from '../../services/jobFlow';
 import { Cmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import Loader from '../../component/Loader';
@@ -73,14 +74,35 @@ const Arriving = ({ navigation, route }) => {
 
   const handleStartJob = async (targetId, job) => {
     try {
-      const updatedData = { status: 'in-progress', startedAt: new Date() };
-      setJobs((prev) => prev.map((j) => (j.id === targetId ? { ...j, ...updatedData } : j)));
-      await db.collection('partimeRequest').doc(targetId).update(updatedData);
+      await startJob(targetId); // only works while the job is still 'confirmed'
       Alert.alert('Success', 'Job started successfully!');
-      navigation.navigate('cstartjob', { job });
+      navigation.navigate('cstartjob', { job: { ...job, status: 'in-progress' } });
     } catch (err) {
-      Alert.alert('Error', 'Could not update the job. Try again.');
+      Alert.alert('Cannot start', err instanceof FlowError ? err.message : 'Could not update the job. Try again.');
     }
+  };
+
+  // The househelp has not shown up: send the job back so another househelp can be chosen.
+  const househelpNotComing = (job) => {
+    Alert.alert(
+      'Choose another househelp?',
+      `${job.househelpName || 'This househelp'} will be removed from the job and you can pick someone else on the map.`,
+      [
+        { text: 'Keep waiting', style: 'cancel' },
+        {
+          text: 'Choose another',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await restartJob(job.id, 'client', 'househelp did not arrive');
+              navigation.replace('cmappage', { jobId: job.id, clientId: job.clientId });
+            } catch (err) {
+              Alert.alert('Could not restart', err instanceof FlowError ? err.message : 'Check your connection and try again.');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const confirmStartJob = (targetId, job) => {
@@ -161,7 +183,31 @@ const Arriving = ({ navigation, route }) => {
                 ) : null}
 
                 {job.status === 'confirmed' ? (
-                  <Button title="Confirm arrival and start" onPress={() => confirmStartJob(job.id, job)} />
+                  <>
+                    {job.househelpArrivedAt ? (
+                      <Text style={[styles.progressText, { marginBottom: space.sm }]}>
+                        {job.househelpName || 'Your househelp'} says they have arrived.
+                      </Text>
+                    ) : null}
+                    <Button title="Confirm arrival and start" onPress={() => confirmStartJob(job.id, job)} />
+                    {!job.househelpArrivedAt && ageMs(job.confirmedAt) > LIMITS.NO_SHOW ? (
+                      <Button
+                        title="Househelp has not arrived: choose another"
+                        variant="secondary"
+                        onPress={() => househelpNotComing(job)}
+                        style={{ marginTop: space.sm }}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+                {job.status === 'accepted' || job.status === 'pending' ? (
+                  <Button
+                    title="Choose a househelp"
+                    onPress={() => navigation.replace('cmappage', { jobId: job.id, clientId: job.clientId })}
+                  />
+                ) : null}
+                {job.status === 'cancelled' ? (
+                  <Text style={styles.muted}>This request was cancelled.</Text>
                 ) : null}
                 {job.status === 'in-progress' ? (
                   <View style={styles.progress}>

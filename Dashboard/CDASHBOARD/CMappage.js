@@ -19,6 +19,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { db } from '../../pages/firebase';
 import { authFetch } from '../../services/authFetch';
+import { confirmHousehelp, cancelJob as flowCancel, ageMs, LIMITS, FlowError } from '../../services/jobFlow';
 import { Cmenu } from '../../component/Menu';
 
 // In Expo, only variables that start with EXPO_PUBLIC_ are available inside the app.
@@ -356,6 +357,56 @@ const CMappage = ({ navigation }) => {
     return () => unsubscribe();
   }, [jobId]);
 
+  // 2a. Keep both sides in step: this screen only makes sense while the job is open.
+  const guardRef = useRef(false);
+  const staleRef = useRef(false);
+  useEffect(() => {
+    if (!requestData?.id || guardRef.current || confirming || !navigation.isFocused()) return;
+    const st = requestData.status || 'pending';
+    if (st === 'cancelled') {
+      guardRef.current = true;
+      Alert.alert('Request cancelled', 'This request was cancelled.', [
+        { text: 'OK', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'cdashboard' }] }) },
+      ], { cancelable: false });
+    } else if (['confirmed', 'in-progress'].includes(st) && !(requestData.partCount > 1)) {
+      // A househelp is already assigned (e.g. opened from the menu): go to the right screen.
+      guardRef.current = true;
+      navigation.replace(st === 'confirmed' ? 'arriving' : 'cstartjob', st === 'confirmed' ? { clientId: requestData.clientId, jobId: requestData.id } : { job: requestData });
+    } else if (st === 'completed') {
+      guardRef.current = true;
+      navigation.reset({ index: 0, routes: [{ name: 'cdashboard' }] });
+    }
+  }, [requestData?.status, requestData?.id, confirming]);
+
+  // Nobody has answered for a while: offer a restart instead of waiting forever.
+  useEffect(() => {
+    if (!requestData?.id || staleRef.current) return;
+    const st = requestData.status || 'pending';
+    if (st !== 'pending' || (requestData.acceptedHelpers || []).length) return;
+    const wait = Math.max(LIMITS.PENDING_NO_RESPONSE - ageMs(requestData.createdAt), 1000);
+    const t = setTimeout(() => {
+      staleRef.current = true;
+      Alert.alert(
+        'No househelp has responded yet',
+        'We can alert househelps again, or you can cancel this request and try later.',
+        [
+          { text: 'Keep waiting', style: 'cancel' },
+          { text: 'Alert again', onPress: () => { notifiedRef.current = false; handleSendPushNotification(); } },
+          {
+            text: 'Cancel request',
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                await flowCancel(requestData.id);
+              } catch (e) {}
+            },
+          },
+        ]
+      );
+    }, wait);
+    return () => clearTimeout(t);
+  }, [requestData?.id, requestData?.status, (requestData?.acceptedHelpers || []).length]);
+
   // 2b. Load the client's own record in case the house photo is saved there instead of in the job.
   //     Tries the "clients" collection by clientId. Change the collection name if yours differs.
   const clientId = requestData?.clientId;
@@ -497,12 +548,8 @@ const CMappage = ({ navigation }) => {
     if (!selectedHelper || !requestData || confirming) return;
     try {
       setConfirming(true);
-      await db.collection('partimeRequest').doc(requestData.id).update({
-        househelpName: selectedHelper.househelpName,
-        househelpId: selectedHelper.househelpId,
-        househelpdata: selectedHelper.househelpdata,
-        status: 'confirmed',
-      });
+      // Guarded: fails if the job was cancelled, already assigned, or the househelp withdrew.
+      await confirmHousehelp(requestData.id, selectedHelper);
       await AsyncStorage.setItem('jobId', requestData.id);
       await AsyncStorage.setItem('requestdata', JSON.stringify(requestData));
 
@@ -536,7 +583,11 @@ const CMappage = ({ navigation }) => {
       }
       navigation.navigate('arriving', { clientId: requestData.clientId, jobId: requestData.id });
     } catch (error) {
-      Alert.alert('Error', 'Failed to confirm selection.');
+      setSelectedHelper(null);
+      Alert.alert(
+        error instanceof FlowError ? 'Cannot confirm' : 'Error',
+        error instanceof FlowError ? error.message : 'Failed to confirm selection.'
+      );
     } finally {
       setConfirming(false);
     }

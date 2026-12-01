@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, Vibration, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { db } from '../../pages/firebase';
+import { acceptJob, FlowError } from '../../services/jobFlow';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Hmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
@@ -57,12 +58,13 @@ const HPartimeRequest = ({ navigation }) => {
             const jobs = snapshot.docs.map((doc) => ({ id2: doc.id, ...doc.data() }));
 
             const pendingJobs = jobs.filter((job) => {
-              const isCompleted = job.isjobcompleted === true;
-              const isAccepted = job.status === 'accepted';
+              // Only open, unassigned jobs. (Before, cancelled, confirmed and in-progress jobs
+              // also showed up here, and the first applicant hid the job from everyone else.)
+              const open = ['pending', 'accepted'].includes(job.status || 'pending') && !job.househelpId;
               const alreadyApplied = (job.acceptedHelpers || []).some(
                 (helper) => helper && helper.househelpId === currentHelperId
               );
-              return !isCompleted && !isAccepted && !alreadyApplied;
+              return open && job.isjobcompleted !== true && !alreadyApplied;
             });
 
             pendingJobs.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
@@ -103,23 +105,13 @@ const HPartimeRequest = ({ navigation }) => {
     setActiveJobId(jobId);
 
     try {
-      await db
-        .collection('partimeRequest')
-        .doc(jobId)
-        .update({
-          status: 'accepted',
-          acceptedHelpers: firestore.FieldValue.arrayUnion({
-            househelpId: househelpId,
-            househelpName: househelpName,
-            househelpdata: househelpdata,
-          }),
-        });
+      await acceptJob(jobId, { househelpId, househelpName, househelpdata });
 
       Alert.alert('Success', 'Job has been accepted!');
       navigation.navigate('awaitingconfirmation', { jobId });
     } catch (error) {
       console.error('Failed to accept job:', error);
-      Alert.alert('Error', 'Failed to accept the job.');
+      Alert.alert(error instanceof FlowError ? 'Job unavailable' : 'Error', error instanceof FlowError ? error.message : 'Failed to accept the job.');
     } finally {
       setIsLoading(false);
       setActiveJobId(null);

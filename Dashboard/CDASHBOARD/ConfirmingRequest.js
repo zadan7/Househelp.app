@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { db } from '../../pages/firebase';
 import { authFetch } from '../../services/authFetch';
+import { cancelJob as flowCancel, FlowError } from '../../services/jobFlow';
 
 import { Header2 } from '../../component/Header';
 import { Cmenu } from '../../component/Menu';
@@ -27,10 +28,13 @@ const STATUS = {
   pending: { label: 'Pending', bg: colors.accent, fg: colors.text },
   accepted: { label: 'Accepted', bg: colors.primarySoft, fg: colors.primaryDark },
   confirmed: { label: 'Confirmed', bg: colors.primarySoft, fg: colors.primaryDark },
+  'in-progress': { label: 'In progress', bg: colors.primarySoft, fg: colors.primaryDark },
   completed: { label: 'Completed', bg: colors.primarySoft, fg: colors.primaryDark },
   cancelled: { label: 'Cancelled', bg: '#FDE8E8', fg: '#B42318' },
 };
-const ACTIVE = ['pending', 'accepted', 'confirmed'];
+const ACTIVE = ['pending', 'accepted', 'confirmed', 'in-progress'];
+// The client may cancel until the work has started.
+const CANCELLABLE = ['pending', 'accepted', 'confirmed'];
 const HISTORY = ['completed', 'cancelled'];
 
 // Older documents may have no status; fall back to the old isjobcompleted flag.
@@ -137,7 +141,10 @@ const RequestConfirmation = ({ navigation }) => {
     try {
       await AsyncStorage.setItem('jobId', job.id);
       await AsyncStorage.setItem('requestdata', JSON.stringify(job));
-      if (getStatus(job) === 'confirmed') {
+      const st = getStatus(job);
+      if (st === 'in-progress') {
+        navigation.navigate('cstartjob', { job });
+      } else if (st === 'confirmed') {
         navigation.navigate('arriving', { clientId: job.clientId, jobId: job.id });
       } else {
         navigation.navigate('cmappage', { jobId: job.id });
@@ -160,28 +167,9 @@ const RequestConfirmation = ({ navigation }) => {
           onPress: async () => {
             try {
               setBusyId(job.id);
-              await db.collection('partimeRequest').doc(job.id).update({
-                status: 'cancelled',
-                isjobcompleted: false,
-                cancelledAt: Date.now(),
-                cancelledBy: 'client',
-              });
-
-              const token = job.househelpdata?.fcmtoken;
-              if (token) {
-                authFetch(NOTIFY_URL, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    token,
-                    title: 'Job cancelled',
-                    jobId: job.id,
-                    body: `${job.clientName || 'The client'} cancelled the job at ${job.address || 'their address'}.`,
-                  }),
-                }).catch(() => {});
-              }
+              await flowCancel(job.id);
             } catch (e) {
-              Alert.alert('Error', 'We could not cancel this job. Try again.');
+              Alert.alert('Cannot cancel', e instanceof FlowError ? e.message : 'We could not cancel this job. Try again.');
             } finally {
               setBusyId(null);
             }
@@ -213,7 +201,7 @@ const RequestConfirmation = ({ navigation }) => {
   };
 
   const primaryLabel = (status) =>
-    status === 'confirmed' ? 'Track househelp' : status === 'accepted' ? 'Choose your househelp' : 'Find a househelp';
+    status === 'in-progress' ? 'Open job' : status === 'confirmed' ? 'Track househelp' : status === 'accepted' ? 'Choose your househelp' : 'Find a househelp';
 
   if (loading) {
     return (
@@ -281,7 +269,7 @@ const RequestConfirmation = ({ navigation }) => {
             const total = Number(job.totalCost || choresTotal || 0);
             const acceptedCount = Array.isArray(job.acceptedHelpers) ? job.acceptedHelpers.length : 0;
             const busy = busyId === job.id;
-            const canCancel = ACTIVE.includes(status);
+            const canCancel = CANCELLABLE.includes(status);
 
             return (
               <Card key={job.id}>
