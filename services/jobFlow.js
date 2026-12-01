@@ -97,7 +97,7 @@ export const confirmHousehelp = async (jobId, chosen) => {
       throw new FlowError('taken', job.househelpId ? 'You already chose a househelp for this job.' : stateMessage(job));
     }
     if (!(job.acceptedHelpers || []).some((h) => h.househelpId === chosen.househelpId)) {
-      throw new FlowError('withdrawn', 'That househelp is no longer available. Please choose another.');
+      throw new FlowError('not-accepted', 'That househelp has not accepted this job (or has withdrawn). Please choose someone who has accepted.');
     }
     return {
       patch: {

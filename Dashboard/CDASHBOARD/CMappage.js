@@ -378,6 +378,13 @@ const CMappage = ({ navigation }) => {
     }
   }, [requestData?.status, requestData?.id, confirming]);
 
+  // If the chosen househelp withdraws before the client confirms, clear the selection.
+  useEffect(() => {
+    if (!selectedHelper) return;
+    const stillThere = (requestData?.acceptedHelpers || []).some((a) => a.househelpId === selectedHelper.househelpId);
+    if (!stillThere) setSelectedHelper(null);
+  }, [requestData?.acceptedHelpers]);
+
   // Nobody has answered for a while: offer a restart instead of waiting forever.
   useEffect(() => {
     if (!requestData?.id || staleRef.current) return;
@@ -889,20 +896,29 @@ const CMappage = ({ navigation }) => {
           {/* Distance, route and travel time for househelps who accepted the job */}
           {infoIsAccepted ? <RouteSummary route={route} loading={routeLoading} /> : null}
 
-          <TouchableOpacity
-            style={styles.primaryBtn}
-            activeOpacity={0.85}
-            onPress={() => {
-              setSelectedHelper({
-                househelpId: infoHelper.id,
-                househelpName: infoHelper.name,
-                househelpdata: infoHelper,
-              });
-              setInfoHelper(null);
-            }}
-          >
-            <Text style={styles.primaryText}>Select {infoHelper.name ? infoHelper.name.split(' ')[0] : 'househelp'}</Text>
-          </TouchableOpacity>
+          {/* Only househelps who accepted the job can be chosen. */}
+          {infoIsAccepted ? (
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              activeOpacity={0.85}
+              onPress={() => {
+                setSelectedHelper({
+                  househelpId: infoHelper.id,
+                  househelpName: infoHelper.name,
+                  househelpdata: infoHelper,
+                });
+                setInfoHelper(null);
+              }}
+            >
+              <Text style={styles.primaryText}>Select {infoHelper.name ? infoHelper.name.split(' ')[0] : 'househelp'}</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={[styles.primaryBtn, styles.btnDisabled]}>
+              <Text style={[styles.primaryText, { color: U.muted }]}>
+                Waiting for {infoHelper.name ? infoHelper.name.split(' ')[0] : 'this househelp'} to accept
+              </Text>
+            </View>
+          )}
           <TouchableOpacity
             style={styles.secondaryBtn}
             activeOpacity={0.85}
