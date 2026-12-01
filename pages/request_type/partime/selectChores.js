@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { adjustChores } from '../../../services/pricing';
+import { adjustChores, helpersNeeded } from '../../../services/pricing';
 import { postPartimeRequest } from '../../../services/requests';
 import { Screen, ScreenHeader, Button } from '../../../component/ui';
 import { colors, space, radius, type, shadow } from '../../../component/theme';
@@ -38,6 +38,7 @@ function SelectChores({ navigation }) {
   // on the next screen, so they see base prices here and the final total there.
   const ctx = useMemo(() => ({ state: user?.state, lga: user?.lga, apartment: apartment || user?.apartmentsize }), [user, apartment]);
   const chores = useMemo(() => (user ? adjustChores(CHORES, ctx) : CHORES), [user, ctx]);
+  const team = helpersNeeded(apartment || user?.apartmentsize, selected.length);
   const total = useMemo(() => selected.reduce((s, c) => s + c.price, 0), [selected]);
 
   const toggle = (chore) =>
@@ -90,6 +91,11 @@ function SelectChores({ navigation }) {
         <Text style={type.h2}>{user ? 'Total' : 'Estimated total'}</Text>
         <Text style={styles.total}>₦{total}</Text>
       </View>
+      {team > 1 ? (
+        <Text style={{ color: colors.primary, fontWeight: '700', marginBottom: space.sm }}>
+          Your home needs {team} househelps for these chores. We will split the work and you will choose each househelp.
+        </Text>
+      ) : null}
       {!user ? (
         <Text style={{ color: colors.muted, fontSize: 12, marginBottom: space.md }}>
           Final price depends on your location and home size and is shown on the next screen.

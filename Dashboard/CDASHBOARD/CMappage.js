@@ -297,6 +297,7 @@ const CMappage = ({ navigation }) => {
   const [sheetHeight, setSheetHeight] = useState(0);
   const [route, setRoute] = useState(null); // { helperId, geometry, km, seconds, approximate }
   const [routeLoading, setRouteLoading] = useState(false);
+  const [takenIds, setTakenIds] = useState([]); // househelps already chosen for other parts of a team job
   const [clientDoc, setClientDoc] = useState(null); // the client's own record (may hold the house photo)
   const bounceValue = useRef(new Animated.Value(1)).current;
 
@@ -414,7 +415,7 @@ const CMappage = ({ navigation }) => {
   //    anyone with notifications on, so a job is never sent to nobody just because of area.
   const norm = (v) => String(v || '').trim().toLowerCase();
   const pickTargets = (client) => {
-    const withToken = househelps.filter((h) => h.fcmtoken);
+    const withToken = househelps.filter((h) => h.fcmtoken && !takenIds.includes(h.id));
     const sameLga = withToken.filter((h) => norm(h.lga) && norm(h.lga) === norm(client.lga));
     if (sameLga.length) return { targets: sameLga, scope: 'in your area' };
     const sameState = withToken.filter((h) => norm(h.state) && norm(h.state) === norm(client.state));
@@ -504,6 +505,35 @@ const CMappage = ({ navigation }) => {
       });
       await AsyncStorage.setItem('jobId', requestData.id);
       await AsyncStorage.setItem('requestdata', JSON.stringify(requestData));
+
+      // Team job (big home): move on to choose the househelp for the next part.
+      if (requestData.groupId && requestData.partCount > 1) {
+        const snap = await db.collection('partimeRequest').where('groupId', '==', requestData.groupId).get();
+        const parts = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const chosen = parts.filter((p) => p.househelpId).map((p) => p.househelpId);
+        const next = parts
+          .filter((p) => !p.househelpId && !['confirmed', 'cancelled', 'completed'].includes(p.status))
+          .sort((a, b) => (a.partIndex || 0) - (b.partIndex || 0))[0];
+        if (next) {
+          setTakenIds(chosen);
+          await AsyncStorage.setItem('jobId', next.id);
+          await AsyncStorage.setItem('requestdata', JSON.stringify(next));
+          notifiedRef.current = false; // alert househelps for the next part
+          setSelectedHelper(null);
+          setInfoHelper(null);
+          clearRoute();
+          setRequestData(next);
+          setJobId(next.id);
+          Alert.alert(
+            `Househelp ${requestData.partIndex} of ${requestData.partCount} confirmed`,
+            `Now choose househelp ${next.partIndex} of ${next.partCount} for the rest of the chores.`
+          );
+          return;
+        }
+        // All parts have a househelp: show the whole team in the jobs list.
+        navigation.navigate('requestconfirmation');
+        return;
+      }
       navigation.navigate('arriving', { clientId: requestData.clientId, jobId: requestData.id });
     } catch (error) {
       Alert.alert('Error', 'Failed to confirm selection.');
@@ -656,7 +686,7 @@ const CMappage = ({ navigation }) => {
     );
   }
 
-  const accepted = requestData?.acceptedHelpers || [];
+  const accepted = (requestData?.acceptedHelpers || []).filter((a) => !takenIds.includes(a.househelpId));
   const nearbyCount = househelps.filter((h) => getCoords(h)).length;
   const infoDistance = infoHelper ? formatDistance(distanceKm(myCoords, getCoords(infoHelper))) : null;
   const infoIsAccepted = infoHelper ? accepted.some((a) => a.househelpId === infoHelper.id) : false;
@@ -901,7 +931,9 @@ const CMappage = ({ navigation }) => {
             {confirming ? (
               <ActivityIndicator color={U.white} />
             ) : (
-              <Text style={[styles.primaryText, !selectedHelper && { color: U.muted }]}>Confirm househelp</Text>
+              <Text style={[styles.primaryText, !selectedHelper && { color: U.muted }]}>
+                {requestData?.partCount > 1 ? `Confirm househelp ${requestData.partIndex} of ${requestData.partCount}` : 'Confirm househelp'}
+              </Text>
             )}
           </TouchableOpacity>
           <TouchableOpacity style={styles.secondaryBtn} onPress={() => handleSendPushNotification()} activeOpacity={0.85}>

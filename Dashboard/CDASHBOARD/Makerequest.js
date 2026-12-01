@@ -6,7 +6,8 @@ import { Cmenu } from '../../component/Menu';
 import { Header2 } from '../../component/Header';
 import { Card, Field, Button } from '../../component/ui';
 import { colors, space, radius, type } from '../../component/theme';
-import { adjustChores } from '../../services/pricing';
+import { postPartimeRequest } from '../../services/requests';
+import { adjustChores, helpersNeeded } from '../../services/pricing';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const naira = (n) => `₦${Number(n || 0).toLocaleString()}`;
@@ -18,6 +19,7 @@ const MakeRequest = ({ navigation }) => {
   const [totalCost, setTotalCost] = useState(0);
   const [loading, setLoading] = useState(false);
   const [user, setUser] = useState(null);
+  const team = helpersNeeded(user?.apartmentsize, selectedChores.length);
 
   const chores = [
     { id: 1, chore: 'Clean Living Room', price: 800 },
@@ -96,37 +98,10 @@ const MakeRequest = ({ navigation }) => {
     setLoading(true);
 
     try {
-      const requestData = {
-        clientData: user,
-        jobid: `req_${Date.now()}`,
-        clientId: user.id,
-        clientName: user.firstname + ' ' + user.lastname,
-        clientEmail: user.email,
-        phone: user.phone,
-        address: user.address,
-        apartmentType: user.apartmentsize,
-        location: user.location,
-        requestType: 'Part-time',
-        chores: selectedChores,
-        totalCost,
-        createdAt: Date.now(),
-        status: 'pending',
-        isjobcompleted: false,
-      };
-
-      const docRef = await db.collection('partimeRequest').add(requestData);
-      const newDocId = docRef.id;
-
-      // Was not awaited, so a failure here was silently lost.
-      await db.collection('partimeRequest').doc(newDocId).update({ id: newDocId });
-
-      await AsyncStorage.setItem('chores', JSON.stringify(selectedChores));
-      await AsyncStorage.setItem('total', `${totalCost}`);
-      await AsyncStorage.setItem('requestdata', JSON.stringify(requestData));
-      await AsyncStorage.setItem('jobId', newDocId);
+      const first = await postPartimeRequest(user, selectedChores, user.apartmentsize);
 
       Alert.alert('Success', 'Your request has been submitted!');
-      navigation.navigate('cmappage', { clientId: user.id });
+      navigation.navigate('cmappage', { clientId: user.id, jobId: first.id });
     } catch (error) {
       console.error('Error submitting request: ', error);
       Alert.alert('Error', 'Failed to submit request. Try again.');
@@ -147,6 +122,11 @@ const MakeRequest = ({ navigation }) => {
           <Text style={type.h1}>Request a Househelp</Text>
           <Text style={styles.sub}>Pick the chores you need done today.</Text>
 
+          {team > 1 ? (
+            <Text style={{ color: colors.primary, fontWeight: '700', marginBottom: space.sm }}>
+              Your home needs {team} househelps for these chores. We will split the work and you will choose each househelp.
+            </Text>
+          ) : null}
           <View style={styles.totalBox}>
             <View>
               <Text style={styles.totalLabel}>Total cost</Text>

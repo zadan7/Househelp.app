@@ -55,3 +55,36 @@ export const adjustChores = (chores, ctx) =>
   chores.map((c) =>
     c.custom ? c : { ...c, basePrice: c.basePrice ?? c.price, price: priceFor(c.basePrice ?? c.price, ctx) }
   );
+
+// ---------- how many househelps a job needs ----------
+// 3+ bedroom homes need a team, unless the client picked only a few chores.
+export const MIN_BEDROOMS_FOR_TEAM = 3;
+export const MIN_CHORES_FOR_TEAM = 3; // fewer chores than this -> one househelp is enough
+export const TEAM_SIZE = { 3: 2, 4: 2, 5: 3 }; // bedrooms -> househelps (5+ uses 3)
+
+export const bedroomCount = (apartment) => {
+  const text = String(apartment || '').toLowerCase();
+  const m = text.match(/\d+/);
+  const beds = m ? parseInt(m[0], 10) : WORDS[Object.keys(WORDS).find((w) => text.includes(w))];
+  return beds || 1;
+};
+
+export const helpersNeeded = (apartment, choreCount) => {
+  const beds = bedroomCount(apartment);
+  if (beds < MIN_BEDROOMS_FOR_TEAM || choreCount < MIN_CHORES_FOR_TEAM) return 1;
+  const team = TEAM_SIZE[Math.min(beds, 5)] || 2;
+  return Math.min(team, choreCount); // never more househelps than chores
+};
+
+/** Splits chores into n groups with similar total pay (most expensive chores first). */
+export const splitChores = (chores, n) => {
+  const groups = Array.from({ length: n }, () => ({ items: [], total: 0 }));
+  [...chores]
+    .sort((a, b) => Number(b.price) - Number(a.price))
+    .forEach((c) => {
+      const g = groups.reduce((min, x) => (x.total < min.total ? x : min), groups[0]);
+      g.items.push(c);
+      g.total += Number(c.price) || 0;
+    });
+  return groups.map((g) => g.items);
+};

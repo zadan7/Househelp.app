@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Alert, Text } from 'react-native';
 import { Screen, ScreenHeader, Card, Field, Button } from '../../../component/ui';
-import { adjustChores } from '../../../services/pricing';
+import { adjustChores, helpersNeeded } from '../../../services/pricing';
 import { postPartimeRequest } from '../../../services/requests';
 import { startGuestSession } from '../../../services/guest';
 import NigerianStateAndLGASelector from '../../../component/NigerianStateAndLGASelector';
@@ -17,6 +17,7 @@ function PartDetails({ navigation, route }) {
   const [LGA, setLga] = useState('');
   const [errors, setErrors] = useState({});
   const priced = adjustChores(chores, { state, lga: LGA, apartment });
+  const team = fulltimeRoute ? 1 : helpersNeeded(apartment, chores.length);
   const pricedTotal = priced.reduce((s, c) => s + (Number(c.price) || 0), 0);
 
   const clear = (k) => errors[k] && setErrors((p) => ({ ...p, [k]: undefined }));
@@ -74,6 +75,11 @@ function PartDetails({ navigation, route }) {
         <Field label="Address" value={address} onChangeText={(t) => { setAddress(t); clear('address'); }} error={errors.address} />
         <Field label="Email" value={email} onChangeText={(t) => { setEmail(t); clear('email'); }} error={errors.email} keyboardType="email-address" autoCapitalize="none" />
       </Card>
+      {team > 1 ? (
+        <Text style={{ color: '#0a7a22', fontWeight: '700', marginTop: 8 }}>
+          Your home needs {team} househelps for these chores. We will split the work and you will choose each househelp.
+        </Text>
+      ) : null}
       {!fulltimeRoute ? (
         <Text style={{ fontWeight: '800', fontSize: 18, marginVertical: 12 }}>Total: ₦{pricedTotal.toLocaleString()}</Text>
       ) : null}
