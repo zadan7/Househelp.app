@@ -410,13 +410,31 @@ const CMappage = ({ navigation }) => {
     body: `Job: ${requestData?.chores?.map((c) => c.chore).join(', ')} \nPay: ₦${requestData?.totalCost}\nClient: Mr ${requestData?.clientData?.firstname} Apartment Size: ${requestData?.clientData?.apartmentsize}`,
   });
 
-  // 4. Notify househelps in the same LGA (all at once instead of one by one)
+  // 4. Notify househelps near the client. Prefers the same LGA, then the same state, then
+  //    anyone with notifications on, so a job is never sent to nobody just because of area.
+  const norm = (v) => String(v || '').trim().toLowerCase();
+  const pickTargets = (client) => {
+    const withToken = househelps.filter((h) => h.fcmtoken);
+    const sameLga = withToken.filter((h) => norm(h.lga) && norm(h.lga) === norm(client.lga));
+    if (sameLga.length) return { targets: sameLga, scope: 'in your area' };
+    const sameState = withToken.filter((h) => norm(h.state) && norm(h.state) === norm(client.state));
+    if (sameState.length) return { targets: sameState, scope: 'in your state' };
+    return { targets: withToken, scope: '' };
+  };
+
   const handleSendPushNotification = async (silent = false) => {
     if (!requestData?.clientData) return;
     try {
-      const targets = househelps.filter(
-        (h) => h.lga === requestData.clientData.lga && h.fcmtoken
-      );
+      const { targets, scope } = pickTargets(requestData.clientData);
+      if (!targets.length) {
+        if (!silent) {
+          Alert.alert(
+            'No househelps to notify',
+            'No househelp has notifications switched on yet. Your request is still open: househelps who open the app will see it.'
+          );
+        }
+        return;
+      }
       const results = await Promise.allSettled(
         targets.map((h) =>
           authFetch(NOTIFY_URL, {
@@ -427,7 +445,18 @@ const CMappage = ({ navigation }) => {
         )
       );
       const sent = results.filter((r) => r.status === 'fulfilled' && r.value.ok).length;
-      if (!silent) Alert.alert('Sent', `${sent} nearby househelps have been notified.`);
+      if (silent) return;
+      if (sent === 0) {
+        const code = results.find((r) => r.status === 'fulfilled')?.value?.status;
+        Alert.alert(
+          'Not sent',
+          code === 401
+            ? 'The server refused the notification (login check). Please try again in a moment.'
+            : `We found ${targets.length} househelp(s) but the notification could not be delivered. Try again.`
+        );
+      } else {
+        Alert.alert('Sent', `${sent} househelp${sent === 1 ? '' : 's'} ${scope} ${sent === 1 ? 'has' : 'have'} been notified.`.replace('  ', ' '));
+      }
     } catch (e) {
       if (!silent) Alert.alert('Not sent', 'We could not notify nearby househelps. Try again.');
     }
