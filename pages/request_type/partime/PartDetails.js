@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Alert } from 'react-native';
 import { Screen, ScreenHeader, Card, Field, Button } from '../../../component/ui';
-import { db, auth } from '../../firebase';
+import { postPartimeRequest } from '../../../services/requests';
+import { startGuestSession } from '../../../services/guest';
 import NigerianStateAndLGASelector from '../../../component/NigerianStateAndLGASelector';
 
 function PartDetails({ navigation, route }) {
-  const { chores = [], total = 0, apartment = '' } = route?.params || {};
+  const { chores = [], apartment = '', fulltimeRoute = null } = route?.params || {};
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -29,41 +30,30 @@ function PartDetails({ navigation, route }) {
 
   const done = async () => {
     if (loading) return;
-    if (!chores.length) {
+    if (!validate()) return Alert.alert('Check your details', 'Please correct the highlighted fields.');
+    if (!state || !LGA) return Alert.alert('Location needed', 'Please select your state and LGA.');
+    if (!fulltimeRoute && !chores.length) {
       return Alert.alert('No chores selected', 'Please choose your chores first.', [
         { text: 'OK', onPress: () => navigation.navigate('partime') },
       ]);
     }
-    if (!validate()) return Alert.alert('Check your details', 'Please correct the highlighted fields.');
-    if (!state || !LGA) return Alert.alert('Location needed', 'Please select your state and LGA.');
     setLoading(true);
     try {
-      // Anonymous sign-in gives the guest a real uid so the request can be tied to them
-      // (enable Anonymous in Firebase console > Authentication). Ordering still works if it fails.
-      let uid = null;
-      try {
-        uid = auth.currentUser?.uid || (await auth.signInAnonymously()).user.uid;
-      } catch (e) {}
-      await db.collection('requests').add({
-        clientId: uid,
-        isGuest: true,
-        clientName: name.trim(),
-        phone: phone.trim(),
-        email: email.trim().toLowerCase(),
-        address: address.trim(),
-        state,
-        lga: LGA,
-        apartmentType: apartment,
-        location: null,
-        requestType: 'Part-time',
-        chores,
-        totalCost: chores.reduce((s, c) => s + (Number(c.price) || 0), 0),
-        createdAt: new Date(),
-        status: 'pending',
+      const user = await startGuestSession({ name, phone, email, address, state, lga: LGA, apartment });
+
+      // Full-time: the guest session is all that is needed; continue to the full-time form.
+      if (fulltimeRoute) {
+        return navigation.reset({ index: 1, routes: [{ name: 'cdashboard' }, { name: fulltimeRoute }] });
+      }
+
+      // Part-time: post the job in the same collection/shape the househelps already listen to.
+      const requestData = await postPartimeRequest(user, chores, apartment);
+
+      // Straight to the map, where nearby househelps are shown and notified.
+      navigation.reset({
+        index: 1,
+        routes: [{ name: 'cdashboard' }, { name: 'cmappage', params: { clientId: user.id, jobId: requestData.id } }],
       });
-      Alert.alert('Request sent', 'We have received your request and will contact you shortly.', [
-        { text: 'OK', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Home' }] }) },
-      ]);
     } catch (e) {
       Alert.alert('Error', 'Could not send your request. Check your connection and try again.');
     } finally {
@@ -73,7 +63,7 @@ function PartDetails({ navigation, route }) {
 
   return (
     <Screen>
-      <ScreenHeader title="Your information" subtitle="Tell us how to reach you." onBack={() => navigation.goBack()} />
+      <ScreenHeader title="Your information" subtitle="No account needed. Tell us how to reach you." onBack={() => navigation.goBack()} />
       <Card>
         <Field label="Full name" value={name} onChangeText={(t) => { setName(t); clear('name'); }} error={errors.name} />
         <Field label="Phone number" value={phone} onChangeText={(t) => { setPhone(t); clear('phone'); }} error={errors.phone} keyboardType="phone-pad" />
@@ -81,7 +71,7 @@ function PartDetails({ navigation, route }) {
         <Field label="Address" value={address} onChangeText={(t) => { setAddress(t); clear('address'); }} error={errors.address} />
         <Field label="Email" value={email} onChangeText={(t) => { setEmail(t); clear('email'); }} error={errors.email} keyboardType="email-address" autoCapitalize="none" />
       </Card>
-      <Button title="Send request" onPress={done} loading={loading} disabled={loading} />
+      <Button title={fulltimeRoute ? 'Continue' : 'Find a househelp'} onPress={done} loading={loading} disabled={loading} />
     </Screen>
   );
 }

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { db } from '../../../pages/firebase';
+import { postPartimeRequest } from '../../../services/requests';
 import { Screen, ScreenHeader, Button } from '../../../component/ui';
 import { colors, space, radius, type, shadow } from '../../../component/theme';
 
@@ -46,25 +46,11 @@ function SelectChores({ navigation }) {
     }
     setLoading(true);
     try {
-      // Fixed: this used the web Firestore API (addDoc/collection/Timestamp) on the native
-      // instance, which throws. It also read fields that signup never saves (name, apartmentType).
-      await db.collection('requests').add({
-        clientId: user.id,
-        clientName: user.name || [user.firstname, user.lastname].filter(Boolean).join(' '),
-        phone: user.phone || user.phonenumber || '',
-        address: user.address || '',
-        apartmentType: apartment || user.apartmentsize || '',
-        location: user.location || null,
-        requestType: 'Part-time',
-        chores: selected,
-        totalCost: total,
-        createdAt: new Date(),
-        status: 'pending',
+      const requestData = await postPartimeRequest(user, selected, apartment);
+      navigation.reset({
+        index: 1,
+        routes: [{ name: 'cdashboard' }, { name: 'cmappage', params: { clientId: user.id, jobId: requestData.id } }],
       });
-      await AsyncStorage.setItem('chores', JSON.stringify(selected));
-      await AsyncStorage.setItem('total', `${total}`);
-      Alert.alert('Request sent', 'Your request has been submitted.');
-      navigation.navigate('cdashboard');
     } catch (e) {
       Alert.alert('Error', 'Failed to submit request. Try again.');
     } finally {

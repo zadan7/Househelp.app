@@ -21,10 +21,8 @@ function Fulltime({ navigation }) {
     if (loggedIn) {
       navigation.navigate(route);
     } else {
-      Alert.alert('Please log in', 'Log in or create a client account to request a full-time househelp.', [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Log in', onPress: () => navigation.navigate('login') },
-      ]);
+      // No account needed: collect contact details, then open the full-time form.
+      navigation.navigate('Partdetails', { fulltimeRoute: route });
     }
   };
 
