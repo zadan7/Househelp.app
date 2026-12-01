@@ -7,6 +7,8 @@ import { signOut } from '../services/auth';
 import { isAdminUser, ADMIN_EMAIL } from '../services/admin';
 import { setCommissionDecision, setRequestFeeDecision, FlowError } from '../services/jobFlow';
 import { Card, InfoRow, Button } from '../component/ui';
+import { ProcessChips } from '../component/ProcessChips';
+import { jobProcesses, jobHeadline, PROCESS_KEYS, PROCESS_LABEL } from '../services/jobProcesses';
 import { colors, space, radius, type, shadow } from '../component/theme';
 
 const naira = (n) => `₦${Number(n || 0).toLocaleString()}`;
@@ -109,6 +111,44 @@ const PaymentCard = ({ j }) => {
   );
 };
 
+const JobCard = ({ j }) => {
+  const [open, setOpen] = useState(false);
+  const p = jobProcesses(j);
+  const tone = p.cancelled ? 'pending' : p.complete ? 'good' : p.needsAttention ? 'bad' : 'warn';
+  return (
+    <Card>
+      <TouchableOpacity activeOpacity={0.8} onPress={() => setOpen(!open)}>
+        <View style={styles.rowTop}>
+          <View style={{ flex: 1 }}>
+            <Text style={type.h2} numberOfLines={1}>{j.clientName || 'Client'} → {j.househelpName || 'no househelp yet'}</Text>
+            <Text style={styles.hint}>{naira(j.totalCost)} · {j.requestType || 'Part-time'} · {String(j.id).slice(0, 8)}</Text>
+          </View>
+          <View style={[styles.pill, { backgroundColor: TONE[tone] }]}>
+            <Text style={styles.pillText}>{jobHeadline(j)}</Text>
+          </View>
+        </View>
+        <ProcessChips job={j} />
+      </TouchableOpacity>
+      {open
+        ? PROCESS_KEYS.map((k) => (
+            <View key={k} style={{ marginTop: space.sm }}>
+              <Text style={styles.stageText}>{PROCESS_LABEL[k]} · {p.processes[k].status}</Text>
+              {p.processes[k].steps.map((st, i) => (
+                <View key={i} style={styles.logRow}>
+                  <Text style={[styles.logText, st.bad && { color: TONE.bad }, !st.done && !st.bad && { color: colors.muted }]}>
+                    {st.done ? '✓ ' : st.bad ? '✗ ' : '○ '}
+                    {st.label}
+                  </Text>
+                  {st.at ? <Text style={styles.hint}>{when(st.at)}</Text> : null}
+                </View>
+              ))}
+            </View>
+          ))
+        : <Text style={styles.link}>Tap to see every step</Text>}
+    </Card>
+  );
+};
+
 // Live list for one query; each page re-renders as money is confirmed.
 const useLive = (make, deps = []) => {
   const [rows, setRows] = useState([]);
@@ -125,9 +165,10 @@ const useLive = (make, deps = []) => {
 function AdminDashboard({ navigation }) {
   const insets = useSafeAreaInsets();
   const [ok, setOk] = useState(false);
-  const [tab, setTab] = useState('payments');
+  const [tab, setTab] = useState('jobs');
   const [busyId, setBusyId] = useState(null);
   const [filter, setFilter] = useState('all');
+  const [jobFilter, setJobFilter] = useState('all');
 
   // Only the owner's signed-in account may see this screen.
   useEffect(() => {
@@ -138,6 +179,7 @@ function AdminDashboard({ navigation }) {
   const claimed = useLive(() => db.collection('partimeRequest').where('commissionStatus', '==', 'claimed'));
   const owed = useLive(() => db.collection('partimeRequest').where('commissionStatus', '==', 'owed'));
   const received = useLive(() => db.collection('partimeRequest').where('commissionStatus', '==', 'confirmed'));
+  const jobs = useLive(() => db.collection('partimeRequest').limit(150));
   const payments = useLive(() => db.collection('partimeRequest').where('paymentStatus', 'in', ['claimed', 'confirmed', 'disputed']));
   const feesClaimed = useLive(() => db.collection('fulltimeRequest').where('requestFee.status', '==', 'claimed'));
   const feesConfirmed = useLive(() => db.collection('fulltimeRequest').where('requestFee.status', '==', 'confirmed'));
@@ -211,6 +253,7 @@ function AdminDashboard({ navigation }) {
 
         <View style={styles.tabs}>
           {[
+            ['jobs', `Jobs (${jobs.length})`],
             ['payments', `Payments (${payments.length})`],
             ['commissions', `Fees (${claimed.length})`],
             ['fees', `Requests (${feesClaimed.length})`],
@@ -220,6 +263,33 @@ function AdminDashboard({ navigation }) {
             </TouchableOpacity>
           ))}
         </View>
+
+        {tab === 'jobs' ? (
+          <>
+            <Text style={styles.hint}>Every job has three processes to complete: 1. Match, 2. Work, 3. Pay.</Text>
+            <View style={styles.filters}>
+              {[['all', 'All'], ['active', 'Active'], ['attention', 'Needs attention'], ['complete', 'Complete'], ['cancelled', 'Cancelled']].map(([k, label]) => (
+                <TouchableOpacity key={k} style={[styles.filter, jobFilter === k && styles.filterOn]} onPress={() => setJobFilter(k)}>
+                  <Text style={[styles.filterText, jobFilter === k && { color: colors.white }]}>{label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            {(() => {
+              const toMs = (v) => (v?.toDate ? v.toDate().getTime() : Number(v) || 0);
+              const list = jobs
+                .filter((j) => {
+                  const p = jobProcesses(j);
+                  return jobFilter === 'all'
+                    || (jobFilter === 'cancelled' && p.cancelled)
+                    || (jobFilter === 'complete' && p.complete)
+                    || (jobFilter === 'attention' && p.needsAttention)
+                    || (jobFilter === 'active' && !p.cancelled && !p.complete);
+                })
+                .sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt));
+              return list.length === 0 ? <Text style={styles.empty}>No jobs here.</Text> : list.map((j) => <JobCard key={j.id} j={j} />);
+            })()}
+          </>
+        ) : null}
 
         {tab === 'payments' ? (
           <>

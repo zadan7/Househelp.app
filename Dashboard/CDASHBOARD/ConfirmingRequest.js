@@ -12,6 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { db } from '../../pages/firebase';
 import { authFetch } from '../../services/authFetch';
+import { ProcessChips } from '../../component/ProcessChips';
 import { cancelJob as flowCancel, FlowError } from '../../services/jobFlow';
 
 import { Header2 } from '../../component/Header';
@@ -291,6 +292,7 @@ const RequestConfirmation = ({ navigation }) => {
                 </View>
 
                 {/* Who is on this job */}
+                <ProcessChips job={job} />
                 {job.househelpName ? (
                   <View style={styles.helperBox}>
                     <HelperAvatar helper={job.househelpdata} name={job.househelpName} />
