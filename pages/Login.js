@@ -21,13 +21,18 @@ import { Footer } from '../component/Footer';
 // and with a capital first letter (what phone keyboards often produced for older accounts).
 // Accounts stored with other capitalisation need a one-time migration that lowercases the
 // stored `email` field; new signups are already saved in lowercase.
-async function findProfiles(collection, typedEmail) {
+async function findProfiles(collection, typedEmail, uid) {
   const lower = typedEmail.toLowerCase();
   const capitalised = lower.charAt(0).toUpperCase() + lower.slice(1);
   const variants = Array.from(new Set([typedEmail, lower, capitalised]));
   const found = [];
   for (const v of variants) {
     const snap = await db.collection(collection).where('email', '==', v).get();
+    snap.docs.forEach((d) => found.push({ id: d.id, ...d.data() }));
+  }
+  // Fallback: the profile may store the email differently (case, spaces) but carry the same auth uid.
+  if (!found.length && uid) {
+    const snap = await db.collection(collection).where('uid', '==', uid).get();
     snap.docs.forEach((d) => found.push({ id: d.id, ...d.data() }));
   }
   return found;
@@ -127,8 +132,8 @@ function Login({ navigation }) {
           return;
         }
         [hh, cl] = await Promise.all([
-          findProfiles('househelps', typed).then((l) => l[0] || null),
-          findProfiles('clients', typed).then((l) => l[0] || null),
+          findProfiles('househelps', typed, fbUser?.uid).then((l) => l[0] || null),
+          findProfiles('clients', typed, fbUser?.uid).then((l) => l[0] || null),
         ]);
         if (!hh && !cl) {
           await signOut();

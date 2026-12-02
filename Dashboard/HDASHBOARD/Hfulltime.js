@@ -43,6 +43,8 @@ const Hfulltime = ({ navigation }) => {
       const jobList = querySnapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
 
       const filteredJobs = jobList.filter((job) => {
+        if (job.status === 'hired' || job.status === 'closed') return false;
+        if (helper?.id && (job.declinedHelperIds || []).includes(helper.id)) return false;
         if (!helper || !helper.id) return true;
         const acceptedHelpersArray = Array.isArray(job.acceptedHelpers) ? job.acceptedHelpers : [];
         const alreadyApplied = acceptedHelpersArray.some((h) => h && h.id === helper.id);

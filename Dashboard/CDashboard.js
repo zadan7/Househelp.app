@@ -13,6 +13,7 @@ const TILES = [
   { title: 'All services', subtitle: 'Quick tasks, weekly, live-in, live-out', icon: 'apps-outline', screen: 'Request' },
   { title: 'Make request', subtitle: 'Book a part-time househelp', icon: 'create-outline', screen: 'cmakerequest' },
   { title: 'Full-time', subtitle: 'Live-in or live-out help', icon: 'business-outline', screen: 'cfulltimeselection' },
+  { title: 'My full-time requests', subtitle: 'Applicants, hire or decline', icon: 'people-outline', screen: 'cmyfulltime' },
   { title: 'Pending jobs', subtitle: 'Requests awaiting a reply', icon: 'hourglass-outline', screen: 'requestconfirmation' },
   { title: 'Arriving', subtitle: 'Track your househelp', icon: 'navigate-outline', screen: 'arriving' },
   { title: 'Job history', subtitle: 'Completed jobs', icon: 'document-text-outline', screen: 'ccompletedjobs' },

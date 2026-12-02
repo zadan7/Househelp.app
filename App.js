@@ -35,6 +35,8 @@ import { ReferAndEarn } from './Dashboard/CDASHBOARD/ReferandEarn';
 import { CMappage } from './Dashboard/CDASHBOARD/CMappage';
 import { CcompletedJobs } from './Dashboard/CDASHBOARD/CcompletedJobs';
 import { CFulltimelivein, CFulltimeliveout, CFulltimeSelection } from './Dashboard/CDASHBOARD/Cfulltime';
+import { CmyFulltime } from './Dashboard/CDASHBOARD/CmyFulltime';
+import { CSalaryHistory } from './Dashboard/CDASHBOARD/CSalaryHistory';
 import { Hfulltime } from './Dashboard/HDASHBOARD/Hfulltime';
 import { Hprofile } from './Dashboard/HDASHBOARD/Hprofile';
 import { HappliedJobs } from './Dashboard/HDASHBOARD/HappliedJobs';
@@ -135,6 +137,8 @@ const MyStack = () => {
       <Stack.Screen name="cfulltimelivein" component={CFulltimelivein} />
       <Stack.Screen name="cfulltimeliveout" component={CFulltimeliveout} />
       <Stack.Screen name="cfulltimeselection" component={CFulltimeSelection} />
+      <Stack.Screen name="cmyfulltime" component={CmyFulltime} />
+      <Stack.Screen name="csalaryhistory" component={CSalaryHistory} />
       <Stack.Screen name="hfulltime" component={Hfulltime} />
       <Stack.Screen name="hprofile" component={Hprofile} />
       <Stack.Screen name="happliedjobs" component={HappliedJobs} />
