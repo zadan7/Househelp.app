@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { db } from '../pages/firebase';
 import { FlowError, notifyUser } from './jobFlow';
+import { creditReferralEarnings } from './referrals';
 
 /**
  * Salary for a hired full-time househelp (live-in / live-out), stored on the fulltimeRequest:
@@ -195,6 +196,16 @@ const decide = async (requestId, period, confirmed, note) => {
       : { ...p, status: 'disputed', disputeNote: note || 'Not received', disputedAt: Date.now() };
     return { salaryPayments: list.map((x) => (x.period === period ? next : x)) };
   });
+  if (confirmed) {
+    await creditReferralEarnings(db, {
+      id: r.employment.helper?.id,
+      referredBy: r.employment.helper?.referredBy || r.employment.helper?.referredByCode,
+    }, 'fulltime-salary-househelp', `${requestId}_${period}`, r.employment.amount);
+    await creditReferralEarnings(db, {
+      id: r.clientData?.id,
+      referredBy: r.clientData?.referredBy || r.clientData?.referredByCode,
+    }, 'fulltime-salary-client', `${requestId}_${period}`, r.employment.amount);
+  }
   notifyUser(
     r.clientData?.fcmtoken,
     confirmed ? 'Salary receipt ready' : 'Salary not received',

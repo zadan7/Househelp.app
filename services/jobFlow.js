@@ -1,6 +1,7 @@
 import firestore from '@react-native-firebase/firestore';
 import { db } from '../pages/firebase';
 import { authFetch } from './authFetch';
+import { creditReferralEarnings } from './referrals';
 
 /**
  * The job lifecycle, enforced in ONE place so the client and the househelp can never
@@ -16,7 +17,7 @@ import { authFetch } from './authFetch';
 const NOTIFY_URL = 'https://househelp-app-h28t.vercel.app/sendNotificationToUser';
 const MIN = 60 * 1000;
 
-// When one side has gone quiet, the other side is allowed to restart the job.
+// When one side has gone quiet, the other side is allowed to restart the job.     
 export const LIMITS = {
   PENDING_NO_RESPONSE: 30 * MIN, // nobody accepted: offer to re-alert / widen the search
   AWAIT_CONFIRM: 20 * MIN, // househelp accepted, client has not chosen: offer to withdraw
@@ -292,6 +293,10 @@ export const setCommissionDecision = async (jobId, confirmed, note) => {
         : { commissionStatus: 'owed', commissionRejectNote: note || 'Not received', commissionRejectedAt: Date.now(), ...logEntry(job, 'admin_denied', 'admin', { amount: Number(job.commission) || 0, note: note || 'Not received' }) },
     };
   });
+  if (confirmed) {
+    await creditReferralEarnings(db, { id: job.househelpId, referredBy: job.househelpdata?.referredBy || job.househelpdata?.referredByCode }, 'partime-job', jobId, job.totalCost || 0);
+    await creditReferralEarnings(db, { id: job.clientData?.id, referredBy: job.clientData?.referredBy || job.clientData?.referredByCode }, 'partime-job-client', jobId, job.totalCost || 0);
+  }
   notifyUser(
     job.househelpdata?.fcmtoken,
     confirmed ? 'Platform fee confirmed' : 'Platform fee not received',
@@ -304,9 +309,9 @@ export const setCommissionDecision = async (jobId, confirmed, note) => {
 };
 
 /** Admin decision on a client's full-time request fee (collection: fulltimeRequest). */
-export const setRequestFeeDecision = (requestId, confirmed, note) => {
+export const setRequestFeeDecision = async (requestId, confirmed, note) => {
   const r = db.collection('fulltimeRequest').doc(requestId);
-  return db.runTransaction(async (tx) => {
+  await db.runTransaction(async (tx) => {
     const snap = await tx.get(r);
     if (!snap.exists) throw new FlowError('gone', 'This request no longer exists.');
     if (snap.data().requestFee?.status !== 'claimed') throw new FlowError('state', 'This fee is not waiting for a decision.');
@@ -314,4 +319,13 @@ export const setRequestFeeDecision = (requestId, confirmed, note) => {
       ? { 'requestFee.status': 'confirmed', 'requestFee.confirmedAt': Date.now() }
       : { 'requestFee.status': 'rejected', 'requestFee.rejectNote': note || 'Not received', 'requestFee.rejectedAt': Date.now() });
   });
+
+  if (confirmed) {
+    const snap = await r.get();
+    const request = snap.data() || {};
+    await creditReferralEarnings(db, {
+      id: request.clientData?.id,
+      referredBy: request.clientData?.referredBy || request.clientData?.referredByCode,
+    }, 'fulltime-request-fee', requestId, request.requestFee?.amount || 0);
+  }
 };

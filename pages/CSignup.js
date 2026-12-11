@@ -13,6 +13,7 @@ import { generateVerificationCode, sendVerificationEmail } from '../services/ver
 import { registerForPushNotificationsAsync, registerForFcmToken } from '../services/notifications';
 import { uploadPhoto, safeKey } from '../services/storage';
 import { uploadToCloudinary } from '../component/CLoudinary';
+import { normalizeReferralCode, referralCodeFor } from '../services/referrals';
 import {
   signInWithGoogle, createEmailAccount, currentUid, authErrorMessage, isGoogleConfigured,
 } from '../services/auth';
@@ -35,6 +36,7 @@ const initialForm = {
   facePicture: '',
   frontview: '',
   insideview: '',
+  referredBy: '',
 };
 
 /* =====================================================================
@@ -189,6 +191,7 @@ const CSignup = ({ navigation }) => {
         googleUid,
         expotoken: null,
         fcmtoken: null,
+        referredBy: normalizeReferralCode(form.referredBy),
       };
       await AsyncStorage.setItem('data', JSON.stringify(newData));
       navigation.navigate('codevalidation2');
@@ -236,6 +239,17 @@ const CSignup = ({ navigation }) => {
           <Field label="Confirm password" value={form.Cpassword} onChangeText={set('Cpassword')} error={errors.Cpassword} secure autoCapitalize="none" />
         </Card>
       ) : null}
+
+      <Card title="Referral" icon="gift-outline">
+        <Field
+          label="Referral code (optional)"
+          value={form.referredBy}
+          onChangeText={set('referredBy')}
+          placeholder="e.g. HH-JOHN-ABCDE"
+          autoCapitalize="characters"
+          autoCorrect={false}
+        />
+      </Card>
 
       <Card title="Your home" icon="home-outline">
         <Field label="Street address" value={form.address} onChangeText={set('address')} error={errors.address} />
@@ -392,17 +406,48 @@ const withRetry = async (fn, retries = 3, delay = 2000) => {
     // The password is NOT stored in the database; Firebase Auth holds it.
     step = 'save';
     const { uploaded: _drop, password: _pw, googleUid: _g, verificationCode: _vc, ...clean } = data;
+    const docId = safeKey(data.email);
+    const referralCode = data.verificationCode
+      ? normalizeReferralCode(data.verificationCode)
+      : referralCodeFor({ id: docId, firstname: clean.firstname, lastname: clean.lastname, email: data.email });
     const record = {
       ...clean,
       ...uploaded,
       uid,
+      referralCode,
       authProvider: data.googleUid ? 'google' : 'password',
       expotoken,
       fcmtoken,
       createdAt: new Date().toISOString(),
     };
-    const docId = safeKey(data.email);
     await withRetry(() => db.collection('clients').doc(docId).set(record));
+
+    if (clean.referredBy) {
+      try {
+        let referrerRole = 'client';
+        let referrer = await db.collection('clients').where('referralCode', '==', clean.referredBy).limit(1).get();
+        if (referrer.empty) {
+          referrer = await db.collection('househelps').where('referralCode', '==', clean.referredBy).limit(1).get();
+          referrerRole = 'househelp';
+        }
+        if (!referrer.empty) {
+          const referrerDoc = referrer.docs[0];
+          if (referrerDoc.id !== docId) {
+            await db.collection('referrals').doc(`${referrerDoc.id}_${docId}`).set({
+              referrerId: referrerDoc.id,
+              referrerRole,
+              referredId: docId,
+              referredRole: 'client',
+              referredName: `${clean.firstname} ${clean.lastname}`.trim(),
+              code: clean.referredBy,
+              status: 'pending',
+              createdAt: Date.now(),
+            });
+          }
+        }
+      } catch (_e) {}
+    }
+
     await AsyncStorage.removeItem('data');
 
     Alert.alert('Welcome to Househelp', 'Your account is ready. Please log in.', [

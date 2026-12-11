@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Screen, ScreenHeader, Card, Field, Select, Chips, PhotoTile, Button, ErrorText } from '../component/ui';
 import { colors, space, radius } from '../component/theme';
 import { generateVerificationCode, sendVerificationEmail } from '../services/verification';
+import { normalizeReferralCode } from '../services/referrals';
 import {
   signInWithGoogle, createEmailAccount, currentUid, authErrorMessage, isGoogleConfigured,
 } from '../services/auth';
@@ -46,7 +47,7 @@ function HSignup({ navigation }) {
   const [form, setForm] = useState({
     firstname: '', lastname: '', phone: '', email: '', password: '', Cpassword: '',
     address: '', dateOfBirth: '', gender: '', employmentType: '', experience: '',
-    state: '', lga: '', accountnumber: '', bankcode: '',
+    state: '', lga: '', accountnumber: '', bankcode: '', referredBy: '',
   });
   const [selectedJobs, setSelectedJobs] = useState([]);
   const [facePicture, setFacePicture] = useState('');
@@ -234,6 +235,7 @@ function HSignup({ navigation }) {
           facePicture,
           accountnumber: form.accountnumber.trim(),
           bankcode: form.bankcode,
+          referredBy: normalizeReferralCode(form.referredBy),
         })),
         AsyncStorage.setItem('hname', fullName),
         AsyncStorage.setItem('hemail', email),
@@ -253,6 +255,7 @@ function HSignup({ navigation }) {
         AsyncStorage.setItem('hlocation', JSON.stringify(location)),
         AsyncStorage.setItem('haccountnumber', form.accountnumber.trim()),
         AsyncStorage.setItem('hbankcode', form.bankcode),
+        AsyncStorage.setItem('referredBy', normalizeReferralCode(form.referredBy)),
       ]);
       navigation.navigate('codevalidation');
     } catch (err) {
@@ -325,6 +328,17 @@ function HSignup({ navigation }) {
           ) : null}
         </View>
         <ErrorText>{errors.location}</ErrorText>
+      </Card>
+
+      <Card title="Referral" icon="gift-outline">
+        <Field
+          label="Referral code (optional)"
+          value={form.referredBy}
+          onChangeText={set('referredBy')}
+          placeholder="Enter referral identification code"
+          autoCapitalize="characters"
+          autoCorrect={false}
+        />
       </Card>
 
       <Card title="Your work" icon="briefcase-outline">
@@ -536,6 +550,7 @@ async function registerForPushNotificationsAsync() {
         const hLocation = await AsyncStorage.getItem("hlocation");
         const haccountnumber = await AsyncStorage.getItem("haccountnumber");
         const hbankcode = await AsyncStorage.getItem("hbankcode");
+        const hreferredBy = await AsyncStorage.getItem("referredBy");
         const hgoogleuid = (await AsyncStorage.getItem("googleuid")) || null;
         const storedURI = await AsyncStorage.getItem("facepicture");
         console.log("CodeValidation: Fetched all data, hname:", hname, "hemail:", hemail, "storedURI:", storedURI);
@@ -582,6 +597,7 @@ async function registerForPushNotificationsAsync() {
           googleUid: hgoogleuid,
           accountnumber: haccountnumber,
           bankcode: hbankcode,
+          referredBy: normalizeReferralCode(hreferredBy),
           location: JSON.parse(hLocation || "{}"),
           expotoken: expotoken,
           fcmtoken: fcmtoken
@@ -657,12 +673,44 @@ async function registerForPushNotificationsAsync() {
 
       // The password lives in Firebase Auth only, never in the database.
       const { password: _pw, googleUid: _g, ...safeData } = data;
-      const record = { ...safeData, uid, authProvider: data.googleUid ? "google" : "password", url: photoUrl, uri: photoUrl };
+      const record = {
+        ...safeData,
+        uid,
+        referralCode: data.code,
+        authProvider: data.googleUid ? "google" : "password",
+        url: photoUrl,
+        uri: photoUrl,
+      };
       const docId = await uploadDataToFirestore("househelps", record);
       setIsLoading(false);
 
       if (docId) {
-        await AsyncStorage.multiRemove(["password", "googleuid"]);
+        if (record.referredBy) {
+          try {
+            let referrer = await db.collection('househelps').where('referralCode', '==', record.referredBy).limit(1).get();
+            let referrerRole = 'househelp';
+            if (referrer.empty) {
+              referrer = await db.collection('clients').where('referralCode', '==', record.referredBy).limit(1).get();
+              referrerRole = 'client';
+            }
+            if (!referrer.empty) {
+              const referrerDoc = referrer.docs[0];
+              await db.collection('referrals').doc(`${referrerDoc.id}_${docId}`).set({
+                referrerId: referrerDoc.id,
+                referrerRole,
+                referredId: docId,
+                referredRole: 'househelp',
+                referredName: record.name || 'Househelp',
+                code: record.referredBy,
+                status: 'completed',
+                createdAt: Date.now(),
+              });
+            }
+          } catch (_e) {}
+        }
+
+      
+        await AsyncStorage.multiRemove(["password", "googleuid", "referredBy"]);
         navigation.navigate("Guarantor", { data2: record });
       }
     } catch (error) {
